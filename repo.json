@@ -1,0 +1,62 @@
+{
+ "name": "NewTERM Tweaks",
+ "description": "DockFlow, SideDock, Snowfall, Bloom and AniClock for jinsb on iOS 27.",
+ "packages": [
+  {
+   "id": "com.newterm.aniclock",
+   "name": "AniClock",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Replaces the Lock Screen clock with one picture per digit, animated when a digit changes. A non-anime-friendly port of AniTime carrying the original aniclock art alongside public CC0 packs (LCD, Prism, Pixel, Pop).",
+   "section": "Lock Screen",
+   "file": "packages/com.newterm.aniclock-1.0.0.json",
+   "sha256": "91af7e5f52fcb7e715f2393493bca900c18b131468f767ae90117f5bfe904404",
+   "icon": "icons/com.newterm.aniclock.png"
+  },
+  {
+   "id": "com.newterm.bloom",
+   "name": "Bloom",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Plays a flower bloom around the Dynamic Island when a notification arrives, coloured from the app's icon. Inspired by Bloom.",
+   "section": "Notifications",
+   "file": "packages/com.newterm.bloom-1.0.0.json",
+   "sha256": "b3a72470dec16f18a6cf9eba62e07584bdf01d06c416a72832480c5ec63e0b1a",
+   "icon": "icons/com.newterm.bloom.png"
+  },
+  {
+   "id": "com.newterm.dockflow",
+   "name": "DockFlow",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Turns the Home Screen dock into a paged carousel of all your apps, with reflections, page arrows and a position indicator. Inspired by Drift and InfiniDock.",
+   "section": "Dock",
+   "file": "packages/com.newterm.dockflow-1.0.0.json",
+   "sha256": "ef47ba89b9608e124916666d281598df2d13aab7d41c4e2c078c9e968556cf9d",
+   "icon": "icons/com.newterm.dockflow.png"
+  },
+  {
+   "id": "com.newterm.sidedock",
+   "name": "SideDock",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "A vertical dock on the left or right edge of the Home Screen, with room for recent apps and a Spotlight button, while the app grid makes space for it. Inspired by Solo.",
+   "section": "Home Screen",
+   "file": "packages/com.newterm.sidedock-1.0.0.json",
+   "sha256": "c23ca8cdf65c7ac8fa04f8ce64d302f741cd148d5f8e169d9149a4da57130239",
+   "icon": "icons/com.newterm.sidedock.png"
+  },
+  {
+   "id": "com.newterm.snowfall",
+   "name": "Snowfall",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Snow falling over the Lock Screen and Home Screen, with speed, wind, flake and colour settings. Snow can build up along the bottom and slide around when you shake your phone. Inspired by Stella.",
+   "section": "Lock Screen",
+   "file": "packages/com.newterm.snowfall-1.0.0.json",
+   "sha256": "86d91368b2c2137cd94f6d3167b56bfd7948c05e0553d09e1b523d0b49833c57",
+   "icon": "icons/com.newterm.snowfall.png"
+  }
+ ],
+ "icon": "icon.png"
+}

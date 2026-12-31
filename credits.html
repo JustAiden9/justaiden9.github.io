@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credits · NewTERM Tweaks</title><meta name="description" content="A tweak source for jinsb on iOS 27.">
+<style>
+:root { --bg:#070b16; --panel:#0f1730cc; --line:#ffffff1c; --text:#eef2ff; --muted:#9aa7c7; --accent:#8b7cff; --accent2:#4fd1ff; }
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body { margin:0; font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--text);
+  background-color:var(--bg);
+  background-image: radial-gradient(900px 520px at 85% -10%, #3b2a8a88, transparent 60%), radial-gradient(800px 480px at 0% 0%, #0e4a7a88, transparent 55%);
+  background-repeat: no-repeat; background-size: 100% 900px;
+  min-height:100vh; -webkit-font-smoothing:antialiased; }
+a { color:var(--accent2); text-decoration:none; } a:hover { text-decoration:underline; }
+.wrap { max-width:1060px; margin:0 auto; padding:44px 22px 60px; }
+header.hero { display:flex; gap:22px; align-items:center; flex-wrap:wrap; margin-bottom:26px; }
+header.hero img { width:96px; height:96px; border-radius:24px; box-shadow:0 18px 44px #0009, 0 0 0 1px #ffffff22; }
+h1 { font-size:42px; line-height:1.05; margin:0 0 6px; letter-spacing:-0.02em; }
+.tagline { color:var(--muted); font-size:18px; margin:0; max-width:560px; }
+.install { display:flex; align-items:center; gap:14px; flex-wrap:wrap; background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:18px 20px; margin:26px 0 8px; backdrop-filter: blur(14px); }
+.install .label { font-weight:650; } .install code { font:600 15px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; background:#ffffff12; border:1px solid var(--line); padding:9px 13px; border-radius:11px; color:#fff; }
+button.copy { font:inherit; font-weight:600; cursor:pointer; color:#0b1020; background:linear-gradient(135deg,#8fe3ff,#a99bff); border:0; border-radius:11px; padding:9px 15px; }
+button.copy:active { transform:translateY(1px); }
+.hint { color:var(--muted); font-size:14px; margin:8px 2px 0; }
+h2 { font-size:22px; margin:38px 0 14px; letter-spacing:-0.01em; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:16px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:20px; display:flex; flex-direction:column; gap:12px; backdrop-filter: blur(14px); box-shadow:0 14px 40px #00000040; }
+.card .top { display:flex; gap:14px; align-items:center; }
+.card img { width:64px; height:64px; border-radius:16px; box-shadow:0 0 0 1px #ffffff22; flex:none; }
+.card h3 { margin:0; font-size:20px; } .card .sub { color:var(--muted); font-size:13px; margin-top:2px; }
+.chip { display:inline-block; font-size:12px; font-weight:650; letter-spacing:.02em; color:#dbe4ff; background:#ffffff14; border:1px solid var(--line); border-radius:999px; padding:3px 9px; margin-right:6px; }
+.card p.desc { margin:0; color:#d5dcf5; font-size:15px; }
+.card details { margin-top:auto; border-top:1px solid var(--line); padding-top:10px; }
+.card summary { cursor:pointer; color:var(--muted); font-size:13.5px; font-weight:600; }
+.card ul { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:13.5px; }
+.card .id { color:#7c89ad; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
+.notes { background:#ffffff08; border:1px solid var(--line); border-radius:20px; padding:6px 22px 14px; color:#cbd5f2; }
+.notes li { margin:8px 0; }
+footer { margin-top:36px; color:var(--muted); font-size:13.5px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.prose { background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:10px 26px 22px; backdrop-filter: blur(14px); }
+.prose h1 { font-size:32px; margin:22px 0 10px; } .prose h2 { margin:28px 0 8px; } .prose h3 { margin:22px 0 6px; font-size:18px; }
+.prose p, .prose li { color:#d5dcf5; } .prose code { font:13.5px ui-monospace,SFMono-Regular,Menlo,monospace; background:#ffffff12; padding:2px 6px; border-radius:6px; }
+.prose table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14.5px; } .prose th, .prose td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+.prose blockquote { margin:12px 0; padding:2px 16px; border-left:3px solid var(--accent); color:#cbd5f2; background:#ffffff08; border-radius:0 10px 10px 0; }
+.prose pre { background:#070b16cc; border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-x:auto; }
+.prose pre code { background:none; padding:0; font-size:13px; line-height:1.55; color:#dbe4ff; }
+.topnav { margin-bottom:18px; font-size:14px; }
+@media (max-width:560px) { h1 { font-size:34px; } .wrap { padding-top:28px; } header.hero img { width:76px; height:76px; border-radius:20px; } }
+</style></head><body><div class="wrap">
+<div class="topnav"><a href="index.html">← NewTERM Tweaks</a></div><div class="prose"><h1>Credits and licences</h1><p>NewTERM Tweaks is a source of JavaScript tweaks for <a href="https://github.com/34306/jinsb">jinsb</a> by 34306. jinsb is not included here and was not modified: this project only uses its source format (<code>source.json</code>, <code>tweaks/&lt;name&gt;/package.json</code>, <code>tweaks/&lt;name&gt;/tweak.js</code>, built with <code>tools/make_source.py</code> from the jinsb repository).</p>
+<h2 id="the-tweaks">The tweaks</h2>
+<table><thead><tr><th>Tweak</th><th>Idea from</th><th>Code</th></tr></thead><tbody>
+<tr><td>DockFlow</td><td>Drift by Antony .M, InfiniDock / Jax Riffle, CirDock</td><td>written from scratch for this source</td></tr>
+<tr><td>SideDock</td><td>Solo by oakstheawesome, the iPhone Duo Home Screen</td><td>written from scratch for this source</td></tr>
+<tr><td>Snowfall</td><td>Stella by yandevelop</td><td>written from scratch for this source</td></tr>
+<tr><td>Bloom</td><td>Bloom by yandevelop</td><td>written from scratch for this source, original artwork (tools/gen_bloom_assets.py)</td></tr>
+<tr><td>AniClock</td><td>AniTime by yandevelop, aniclock by charlie0129</td><td>written from scratch for this source</td></tr>
+</tbody></table>
+<p>No code, animation or artwork of those tweaks was copied. Their names are used only to say where the ideas came from.</p>
+<h2 id="aniclock-packs">AniClock packs</h2>
+<p>AniClock is this source&#x27;s port of the AniTime idea: one picture per digit and a colon. Five packs travel with it.</p>
+<h3 id="aniclock-pack-the-original-aniclock-art">AniClock pack (the original aniclock art)</h3>
+<ul>
+<li>Source: <a href="https://github.com/charlie0129/aniclock">charlie0129/aniclock</a>, folder <code>public/m-static</code> (0-9 and the colon).</li>
+<li>Artwork: pixel-art characters by 日下こかげ (Kusaka Kokage), Twitter/X <a href="https://x.com/K_KOKAGE">@K_KOKAGE</a>.</li>
+<li>**The original repository has no licence file, and its README says the digit pictures come from image boards and credit</li>
+</ul>
+<p>the artist. This artwork is therefore not public domain or CC0.** It is included in this personal source because it was asked for (&quot;the real aniclock ... for variety&quot;). If this source is ever made public or redistributed, confirm the artist&#x27;s permission first, or remove the <code>AniClock</code> pack (the other four packs are CC0 and work without it).</p>
+<ul>
+<li>Files: <code>assets/raw/aniclock_original/</code> (originals) and <code>assets/gen/aniclock/AniClock/</code> (built).</li>
+</ul>
+<h3 id="lcd-and-prism-packs-cc0">LCD and Prism packs (CC0)</h3>
+<ul>
+<li>&quot;Clock digits&quot; by netzapps, OpenGameArt, 7 July 2018: <a href="https://opengameart.org/content/clock-digits">https://opengameart.org/content/clock-digits</a></li>
+<li>Licence: CC0 1.0 Universal (public domain dedication, no attribution required; credited here as a courtesy).</li>
+<li>LCD uses the green digits and colon as published (black background made transparent). Prism is the same CC0 artwork</li>
+</ul>
+<p>recoloured per digit.</p>
+<ul>
+<li>Files: <code>assets/raw/oga/clock-digits/</code>, built into <code>assets/gen/aniclock/LCD/</code> and <code>Prism/</code>.</li>
+</ul>
+<h3 id="pixel-pack-cc0">Pixel pack (CC0)</h3>
+<ul>
+<li>&quot;Pixel Numbers&quot; by Blackwolfdave, OpenGameArt, 31 October 2017: <a href="https://opengameart.org/content/pixel-numbers">https://opengameart.org/content/pixel-numbers</a></li>
+<li>Licence: CC0 1.0 Universal. The blue row (row 4 of the left block) is used; its dark outline is turned white and the</li>
+</ul>
+<p>green sheet background is removed. The colon is drawn for this pack in the same style.</p>
+<ul>
+<li>Files: <code>assets/raw/oga/pixel-numbers/</code>, built into <code>assets/gen/aniclock/Pixel/</code>.</li>
+</ul>
+<h3 id="pop-pack-cc0">Pop pack (CC0)</h3>
+<ul>
+<li>&quot;Animated digits as gifs&quot; (grow-in set) by scl, OpenGameArt, 9 August 2019: <a href="https://opengameart.org/content/animated-digits-as-gifs">https://opengameart.org/content/animated-digits-as-gifs</a></li>
+<li>Licence: CC0 1.0 Universal. The finished (last) frame of each GIF is used and recoloured white; the colon is drawn</li>
+</ul>
+<p>for this pack.</p>
+<ul>
+<li>Files: <code>assets/raw/oga/animated-digits/</code>, built into <code>assets/gen/aniclock/Pop/</code>.</li>
+</ul>
+<h2 id="snowfall-and-bloom-artwork">Snowfall and Bloom artwork</h2>
+<p>The snowflakes, soft dots, stars, snow bank (tools/gen_snow_assets.py) and the peony petals, lotus line art, halo, sparkle and petal (tools/gen_bloom_assets.py) were drawn for this source with Pillow and are released under the same terms as the rest of the source (see <code>README.md</code>).</p>
+<h2 id="icons">Icons</h2>
+<p>The source icon and the five tweak icons (tools/gen_icons.py) were drawn for this source. The AniClock icon contains one of the original aniclock pictures described above; the others are original.</p>
+<h2 id="licences-of-the-reusable-parts">Licences of the reusable parts</h2>
+<ul>
+<li>This project&#x27;s own code, artwork and documentation: MIT-0 (free to use, change and share, no attribution needed).</li>
+<li>The CC0 packs listed above: CC0 1.0 Universal, <a href="https://creativecommons.org/publicdomain/zero/1.0/">https://creativecommons.org/publicdomain/zero/1.0/</a></li>
+<li>The AniClock pack: not licensed for redistribution by its author; included for personal use on request.</li>
+</ul></div>
+</div></body></html>
