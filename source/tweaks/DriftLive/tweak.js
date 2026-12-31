@@ -16,9 +16,10 @@ const APP_ID = "dev.aiden.Drift";
 const ACTIVE_REL = "Library/Application Support/Drift/Active";
 const MANIFEST_REL = ACTIVE_REL + "/manifest.json";
 const CACHE_BASE = "/var/mobile/Media/jinsb_drift";
-// iOS 26/27 moved the home screen wallpaper to PaperBoardUI's PBUIWallpaperView
-// (PBUIWallpaperViewController's homescreenWallpaperView); the SBF/SB names are
-// kept for older systems.
+// Older systems kept the home screen wallpaper in a PBUIWallpaperView / SBFWallpaperView.
+// iOS 26/27 replaced that with a PosterBoard scene (PBUIPosterSceneLayerHostView in
+// _SBWallpaperSecureWindow); see posterSceneTarget() below. The SBF/SB names are kept
+// for older systems.
 const HOME_VIEWS = [
   "PBUIWallpaperView",
   "SBFWallpaperView",
@@ -156,9 +157,10 @@ function coverSheet() {
   return views("CSCoverSheetView")[0] || null;
 }
 // Finds the view whose next responder is a controller of this class name.
-// iOS 17+ hosts the Home Screen wallpaper in a PBUIPosterHomeViewController
-// inside SBWallpaperController's private wallpaper window (below the home
-// screen window), not in a PBUIWallpaperView in SBHomeScreenWindow.
+// Older poster layouts (iOS 17-25) host the Home Screen wallpaper in a
+// PBUIPosterHomeViewController inside SBWallpaperController's private
+// wallpaper window. On iOS 26/27 that singleton window is gone; the poster
+// lives in _SBWallpaperSecureWindow and is found by posterSceneTarget().
 function viewOfController(root, name) {
   let level = [root];
   for (let depth = 0; depth < 8 && level.length; depth++) {
@@ -203,9 +205,124 @@ function homePosterHost() {
   return null;
 }
 
-function homeWallpaper() {
-  const poster = homePosterHost();
+function sameView(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try { return a.isEqual_(b) === true; } catch (e) { return false; }
+}
+
+// A home target says where the Home Screen overlay is inserted:
+//   host          the view that receives it
+//   above/below   a sibling to put it above/below (otherwise it goes on top)
+//
+// iOS 26/27 (the stock wallpaper on iPhone 14, iOS 27.0.1): the wallpaper is
+// a PosterBoard scene. Its host views (PBUIPosterSceneLayerHostView) live in
+// _SBWallpaperSecureWindow (window level below 0), not in a PBUIWallpaperView
+// in SBHomeScreenWindow, and SBWallpaperController no longer hands out a
+// singleton wallpaper window. The overlay goes into that window's root view,
+// right above the view that holds the poster and below the views after it
+// (floating layers and cover-sheet dimming), so it stays under the icons.
+function posterSceneTarget() {
+  let list = [];
+  try {
+    if (cls("PBUIPosterSceneLayerHostView")) list = views("PBUIPosterSceneLayerHostView") || [];
+  } catch (e) { list = []; }
+  let fallback = null;
+  for (let i = 0; i < list.length; i++) {
+    const host = list[i];
+    let win = null, winClass = "";
+    try { win = host.window(); winClass = win ? String(win.class()) : ""; } catch (e) {}
+    if (!win) continue;
+    // Only the private wallpaper window: never the cover sheet, the home
+    // screen window with the icons, or a snapshot/preview replica.
+    let wallpaperWindow = winClass.indexOf("Wallpaper") >= 0 || winClass.indexOf("Poster") >= 0;
+    if (!wallpaperWindow) { try { wallpaperWindow = Number(win.windowLevel()) < 0; } catch (e) { wallpaperWindow = false; } }
+    if (!wallpaperWindow) continue;
+    let root = null;
+    try { const subs = win.subviews(); root = subs && subs.length ? subs[0] : null; } catch (e) {}
+    if (!root) continue;
+    // A wallpaper window can hold more than one poster host (lock and home).
+    // Walk every host of this window up to its top-level ancestor under the
+    // window's root view and keep the last one, so the overlay ends up above
+    // all posters and below the views that come after them.
+    let above = null, aboveIndex = -1;
+    for (let k = 0; k < list.length; k++) {
+      let otherWin = null;
+      try { otherWin = list[k].window(); } catch (e) {}
+      if (!sameView(otherWin, win)) continue;
+      let top = list[k], parent = null, underRoot = false;
+      for (let n = 0; n < 16; n++) {
+        try { parent = top.superview(); } catch (e) { parent = null; }
+        if (!parent) break;
+        if (sameView(parent, root)) { underRoot = true; break; }
+        top = parent;
+      }
+      if (!underRoot) continue;
+      let kids = [];
+      try { kids = root.subviews() || []; } catch (e) { kids = []; }
+      let index = -1;
+      for (let j = 0; j < kids.length; j++) if (sameView(kids[j], top)) { index = j; break; }
+      if (index > aboveIndex) { aboveIndex = index; above = top; }
+    }
+    if (above) {
+      const target = { host: root, above: above };
+      if (winClass.indexOf("Wallpaper") >= 0) return target;
+      if (!fallback) fallback = target;
+    } else {
+      let sup = null;
+      try { sup = host.superview(); } catch (e) {}
+      if (sup && !fallback) fallback = { host: sup };
+    }
+  }
+  return fallback;
+}
+
+// Last resort (any iOS): put the overlay directly behind the home screen's
+// icon layer (SBRootFolderView), above a wallpaper/poster view sitting beside
+// it when there is one.
+function homeAnchorTarget() {
+  let anchor = null;
+  for (const name of ["SBRootFolderView", "SBIconListView"]) {
+    let list = [];
+    try { list = views(name) || []; } catch (e) { list = []; }
+    if (list.length) { anchor = list[0]; break; }
+  }
+  if (!anchor) return null;
+  const size = screenSize();
+  const minWidth = size[0] * 0.8, minHeight = size[1] * 0.8;
+  const isWallpaper = (v) => {
+    let n = "";
+    try { n = String(v.class()).toLowerCase(); } catch (e) {}
+    return n.indexOf("wallpaper") >= 0 || n.indexOf("poster") >= 0;
+  };
+  const coversScreen = (v) => {
+    try { const f = v.frame(); return f[2] >= minWidth && f[3] >= minHeight; } catch (e) { return false; }
+  };
+  let cur = anchor;
+  for (let n = 0; n < 16 && cur; n++) {
+    let parent = null;
+    try { parent = cur.superview(); } catch (e) {}
+    if (!parent) break;
+    let kids = [];
+    try { kids = parent.subviews() || []; } catch (e) { kids = []; }
+    for (let i = 0; i < kids.length; i++) {
+      const s = kids[i];
+      if (sameView(s, cur)) break;
+      if (isWallpaper(s) && coversScreen(s)) return { host: parent, above: s };
+    }
+    cur = parent;
+  }
+  let sv = null;
+  try { sv = anchor.superview(); } catch (e) {}
+  if (sv) return { host: sv, below: anchor };
+  return null;
+}
+
+function homeWallpaperTarget() {
+  const poster = posterSceneTarget();
   if (poster) return poster;
+  const legacy = homePosterHost();
+  if (legacy) return { host: legacy };
   let fallback = null;
   for (const name of HOME_VIEWS) {
     if (!cls(name)) continue;
@@ -217,15 +334,47 @@ function homeWallpaper() {
         const win = v.window();
         if (win) windowClass = String(win.class());
       } catch (e) {}
-      if (windowClass === "SBHomeScreenWindow") return v;
+      if (windowClass === "SBHomeScreenWindow") return { host: v };
       // Anything outside the cover sheet is a better home candidate than a
       // lock-screen poster view. (PBUIWallpaperView is used by both.)
       if (windowClass.indexOf("CoverSheet") >= 0) continue;
-      if (windowClass.indexOf("SBHomeScreen") >= 0) return v;
-      if (!fallback) fallback = v;
+      if (windowClass.indexOf("SBHomeScreen") >= 0) return { host: v };
+      if (!fallback) fallback = { host: v };
     }
   }
-  return fallback;
+  if (fallback) return fallback;
+  return homeAnchorTarget();
+}
+
+// Lock screen keeps the overlay at the back of CSCoverSheetView. The Home
+// Screen overlay is inserted above/below the sibling the target names (so it
+// lands between the poster and the floating/dimming views), or on top of host.
+function insertOverlay(box, host, place, target) {
+  if (place === "lock") {
+    host.call("insertSubview:atIndex:", box, 0);
+    return;
+  }
+  const tries = [];
+  if (target && target.above) tries.push(() => host.insertSubview_aboveSubview_(box, target.above));
+  if (target && target.below) tries.push(() => host.insertSubview_belowSubview_(box, target.below));
+  tries.push(() => host.addSubview_(box));
+  for (let i = 0; i < tries.length; i++) {
+    try { tries[i](); } catch (e) {}
+    let attached = false;
+    try { attached = !!box.superview(); } catch (e) {}
+    if (attached) return;
+  }
+}
+
+// On iOS 26/27 the Home Screen overlay lives in the same wallpaper window that
+// shows the lock screen wallpaper, so it must stay hidden while the cover
+// sheet is up (otherwise a "Home screen only" wallpaper would show on the lock
+// screen too, under the clock).
+function syncHomeVisibility() {
+  const box = shown.home;
+  if (!box) return;
+  const hide = lockShowing();
+  try { if (!!box.isHidden() !== hide) box.setHidden_(hide); } catch (e) {}
 }
 function webClass() {
   let k = cls("WKWebView");
@@ -288,7 +437,7 @@ function prepareVideo() {
   }
 }
 
-function attachVideo(host, place, frame) {
+function attachVideo(host, place, frame, target) {
   if (!player) return;
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
@@ -310,11 +459,11 @@ function attachVideo(host, place, frame) {
   try { box.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius()); } catch (e) {}
   box.setClipsToBounds_(true);
   whenGone(box, "setHidden:", 1);
-  if (place === "lock") host.call("insertSubview:atIndex:", box, 0); else host.addSubview_(box);
+  insertOverlay(box, host, place, target);
   shown[place] = box;
 }
 
-function attachWeb(host, place, frame) {
+function attachWeb(host, place, frame, target) {
   const WK = webClass();
   if (!WK) {
     say("web", "WebKit is not available in SpringBoard");
@@ -337,7 +486,7 @@ function attachWeb(host, place, frame) {
     web.setClipsToBounds_(true);
   } catch (e) {}
   whenGone(web, "setHidden:", 1);
-  if (place === "lock") host.call("insertSubview:atIndex:", web, 0); else host.addSubview_(web);
+  insertOverlay(web, host, place, target);
   shown[place] = web;
 
   const entry = CACHE_BASE + "/" + manifest.entry;
@@ -355,7 +504,8 @@ function attachWeb(host, place, frame) {
 }
 
 function attach(place) {
-  const host = place === "lock" ? coverSheet() : homeWallpaper();
+  const target = place === "lock" ? { host: coverSheet() } : homeWallpaperTarget();
+  const host = target ? target.host : null;
   if (!host) {
     say(place, "no " + place + " screen view found yet");
     return;
@@ -368,8 +518,11 @@ function attach(place) {
   }
   const size = screenSize();
   const frame = [0, 0, size[0], size[1]];
-  if (manifest.kind === "video") attachVideo(host, place, frame);
-  else attachWeb(host, place, frame);
+  if (manifest.kind === "video") attachVideo(host, place, frame, target);
+  else attachWeb(host, place, frame, target);
+  if (place === "home" && lockShowing()) {
+    try { shown.home.setHidden_(true); } catch (e) {}
+  }
 }
 
 function lockShowing() {
@@ -463,6 +616,7 @@ function tick() {
       else { currentRaw = ""; retryAt = Date.now() + 1500; }
     }
     update();
+    syncHomeVisibility();
     playOrPause();
   } catch (e) {
     say("tick", "failed: " + e);
