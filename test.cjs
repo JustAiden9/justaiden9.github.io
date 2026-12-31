@@ -52,3 +52,24 @@ toggle(true); settings.preview=true; change(); timers.shift()();
 assert.equal(plays,3); timers.shift()(); assert.equal(hidden,true);
 assert.equal(originals,6); assert.deepEqual(errors,[]);
 console.log("Package, geometry, event forwarding, coalescing, preview and cleanup passed.");
+assert.equal(settings.style,"Bloom");
+for (const style of ["Bloom","Blossom","Halo"]) {
+  for (const camera of ["Island","Notch","Flat"]) {
+    const parts=env.cameraArt(390,camera,style,2);
+    assert.equal(parts.length,{Bloom:20,Blossom:12,Halo:4}[style]);
+    for(const part of parts) {
+      assert.ok(part.times.every((t,i,a)=>!i || t>a[i-1]));
+      assert.equal(part.times.at(-1),1);
+      for (const values of Object.values(part.tracks)){
+        assert.equal(values.length,part.times.length);
+        assert.ok(values.every(Number.isFinite));
+      }
+      assert.equal(part.tracks.opacity.at(-1),0);
+    }
+    Object.assign(settings,{style,camera,preview:!settings.preview});
+    change(); timers.shift()(); assert.equal(hidden,false);
+    timers.shift()(); assert.equal(hidden,true);
+  }
+}
+assert.deepEqual(errors,[]);
+console.log("Camera effects and layout variants passed.");
