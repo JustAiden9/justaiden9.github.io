@@ -1,103 +1,77 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NewTERM Tweaks · jinsb source</title><meta name="description" content="A tweak source for jinsb on iOS 27.">
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloom for jinsb · Aiden</title>
+<link rel="icon" href="icon.png">
 <style>
-:root { --bg:#070b16; --panel:#0f1730cc; --line:#ffffff1c; --text:#eef2ff; --muted:#9aa7c7; --accent:#8b7cff; --accent2:#4fd1ff; }
-* { box-sizing:border-box; }
-html { scroll-behavior:smooth; }
-body { margin:0; font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--text);
-  background-color:var(--bg);
-  background-image: radial-gradient(900px 520px at 85% -10%, #3b2a8a88, transparent 60%), radial-gradient(800px 480px at 0% 0%, #0e4a7a88, transparent 55%);
-  background-repeat: no-repeat; background-size: 100% 900px;
-  min-height:100vh; -webkit-font-smoothing:antialiased; }
-a { color:var(--accent2); text-decoration:none; } a:hover { text-decoration:underline; }
-.wrap { max-width:1060px; margin:0 auto; padding:44px 22px 60px; }
-header.hero { display:flex; gap:22px; align-items:center; flex-wrap:wrap; margin-bottom:26px; }
-header.hero img { width:96px; height:96px; border-radius:24px; box-shadow:0 18px 44px #0009, 0 0 0 1px #ffffff22; }
-h1 { font-size:42px; line-height:1.05; margin:0 0 6px; letter-spacing:-0.02em; }
-.tagline { color:var(--muted); font-size:18px; margin:0; max-width:560px; }
-.install { display:flex; align-items:center; gap:14px; flex-wrap:wrap; background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:18px 20px; margin:26px 0 8px; backdrop-filter: blur(14px); }
-.install .label { font-weight:650; } .install code { font:600 15px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; background:#ffffff12; border:1px solid var(--line); padding:9px 13px; border-radius:11px; color:#fff; }
-button.copy { font:inherit; font-weight:600; cursor:pointer; color:#0b1020; background:linear-gradient(135deg,#8fe3ff,#a99bff); border:0; border-radius:11px; padding:9px 15px; }
-button.copy:active { transform:translateY(1px); }
-.hint { color:var(--muted); font-size:14px; margin:8px 2px 0; }
-h2 { font-size:22px; margin:38px 0 14px; letter-spacing:-0.01em; }
-.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:16px; }
-.card { background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:20px; display:flex; flex-direction:column; gap:12px; backdrop-filter: blur(14px); box-shadow:0 14px 40px #00000040; }
-.card .top { display:flex; gap:14px; align-items:center; }
-.card img { width:64px; height:64px; border-radius:16px; box-shadow:0 0 0 1px #ffffff22; flex:none; }
-.card h3 { margin:0; font-size:20px; } .card .sub { color:var(--muted); font-size:13px; margin-top:2px; }
-.chip { display:inline-block; font-size:12px; font-weight:650; letter-spacing:.02em; color:#dbe4ff; background:#ffffff14; border:1px solid var(--line); border-radius:999px; padding:3px 9px; margin-right:6px; }
-.card p.desc { margin:0; color:#d5dcf5; font-size:15px; }
-.card details { margin-top:auto; border-top:1px solid var(--line); padding-top:10px; }
-.card summary { cursor:pointer; color:var(--muted); font-size:13.5px; font-weight:600; }
-.card ul { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:13.5px; }
-.card .id { color:#7c89ad; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
-.notes { background:#ffffff08; border:1px solid var(--line); border-radius:20px; padding:6px 22px 14px; color:#cbd5f2; }
-.notes li { margin:8px 0; }
-footer { margin-top:36px; color:var(--muted); font-size:13.5px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-.prose { background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:10px 26px 22px; backdrop-filter: blur(14px); }
-.prose h1 { font-size:32px; margin:22px 0 10px; } .prose h2 { margin:28px 0 8px; } .prose h3 { margin:22px 0 6px; font-size:18px; }
-.prose p, .prose li { color:#d5dcf5; } .prose code { font:13.5px ui-monospace,SFMono-Regular,Menlo,monospace; background:#ffffff12; padding:2px 6px; border-radius:6px; }
-.prose table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14.5px; } .prose th, .prose td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-.prose blockquote { margin:12px 0; padding:2px 16px; border-left:3px solid var(--accent); color:#cbd5f2; background:#ffffff08; border-radius:0 10px 10px 0; }
-.prose pre { background:#070b16cc; border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-x:auto; }
-.prose pre code { background:none; padding:0; font-size:13px; line-height:1.55; color:#dbe4ff; }
-.topnav { margin-bottom:18px; font-size:14px; }
-@media (max-width:560px) { h1 { font-size:34px; } .wrap { padding-top:28px; } header.hero img { width:76px; height:76px; border-radius:20px; } }
-</style></head><body><div class="wrap">
-
-<header class="hero">
-  <img src="icon.png" alt="NewTERM Tweaks icon" width="96" height="96">
-  <div><h1>NewTERM Tweaks</h1>
-  <p class="tagline">A tweak source for <a href="https://github.com/34306/jinsb">jinsb</a> on iOS 27: a carousel dock, a side dock, snow, a notification bloom and a picture clock.</p></div>
-</header>
-<div class="install">
-  <span class="label">Add this address in jinsb → Sources → +</span>
-  <code id="url">https://justaiden9.github.io</code>
-  <button class="copy" onclick="navigator.clipboard&&navigator.clipboard.writeText('https://justaiden9.github.io').then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1500)})">Copy</button>
-</div>
-<p class="hint">Then open Tweaks, switch on what you want and tap Inject on the Log tab. After installing or updating a tweak, close jinsb in the app switcher, open it again and tap Inject: until then the old version keeps running.</p>
-<h2>Tweaks in this source</h2>
-<div class="grid">
-<article class="card">
-  <div class="top"><img src="icons/com.newterm.aniclock.png" alt="" width="64" height="64">
-    <div><h3>AniClock</h3><div class="sub"><span class="chip">Lock Screen</span>v1.0.0 · Aiden</div></div></div>
-  <p class="desc">Replaces the Lock Screen clock with one picture per digit, animated when a digit changes. A non-anime-friendly port of AniTime carrying the original aniclock art alongside public CC0 packs (LCD, Prism, Pixel, Pop).</p>
-  <details><summary>Settings</summary><ul><li>Digit Pack</li><li>Clock</li><li>Leading Zero (01:07)</li><li>Blinking Colon</li><li>Size (%)</li><li>Vertical Offset</li><li>Animate Changed Digits</li><li>Hide Date Line</li></ul></details>
-  <div class="id">com.newterm.aniclock</div>
-</article><article class="card">
-  <div class="top"><img src="icons/com.newterm.bloom.png" alt="" width="64" height="64">
-    <div><h3>Bloom</h3><div class="sub"><span class="chip">Notifications</span>v1.0.0 · Aiden</div></div></div>
-  <p class="desc">Plays a flower bloom around the Dynamic Island when a notification arrives, coloured from the app&#x27;s icon. Inspired by Bloom.</p>
-  <details><summary>Settings</summary><ul><li>Effect</li><li>Colour</li><li>Size (%)</li><li>Duration (seconds)</li><li>On Banners and Lock Screen</li><li>Haptics</li></ul></details>
-  <div class="id">com.newterm.bloom</div>
-</article><article class="card">
-  <div class="top"><img src="icons/com.newterm.dockflow.png" alt="" width="64" height="64">
-    <div><h3>DockFlow</h3><div class="sub"><span class="chip">Dock</span>v1.0.0 · Aiden</div></div></div>
-  <p class="desc">Turns the Home Screen dock into a paged carousel of all your apps, with reflections, page arrows and a position indicator. Inspired by Drift and InfiniDock.</p>
-  <details><summary>Settings</summary><ul><li>Style</li><li>Apps to Show</li><li>Apps per Page</li><li>Glass Pill</li><li>Reflections</li><li>App Name and Counter</li><li>Page Arrows</li><li>Haptics</li></ul></details>
-  <div class="id">com.newterm.dockflow</div>
-</article><article class="card">
-  <div class="top"><img src="icons/com.newterm.sidedock.png" alt="" width="64" height="64">
-    <div><h3>SideDock</h3><div class="sub"><span class="chip">Home Screen</span>v1.0.0 · Aiden</div></div></div>
-  <p class="desc">A vertical dock on the left or right edge of the Home Screen, with room for recent apps and a Spotlight button, while the app grid makes space for it. Inspired by Solo.</p>
-  <details><summary>Settings</summary><ul><li>Side</li><li>Apps in the Dock</li><li>Include Recent Apps</li><li>Spotlight Button</li><li>Glass Pill</li><li>Move Icons Out of the Way</li><li>Haptics</li></ul></details>
-  <div class="id">com.newterm.sidedock</div>
-</article><article class="card">
-  <div class="top"><img src="icons/com.newterm.snowfall.png" alt="" width="64" height="64">
-    <div><h3>Snowfall</h3><div class="sub"><span class="chip">Lock Screen</span>v1.0.0 · Aiden</div></div></div>
-  <p class="desc">Snow falling over the Lock Screen and Home Screen, with speed, wind, flake and colour settings. Snow can build up along the bottom and slide around when you shake your phone. Inspired by Stella.</p>
-  <details><summary>Settings</summary><ul><li>Snow On</li><li>Snowflake</li><li>Colour</li><li>Spawn Rate</li><li>Snow Speed</li><li>Flake Size (%)</li><li>Snow Wind</li><li>Home Screen: In Front of Icons</li><li>Snow Build-Up</li><li>Shake Moves the Snow</li><li>Haptic Tick on Shake</li></ul></details>
-  <div class="id">com.newterm.snowfall</div>
-</article>
-</div>
-<h2>Good to know</h2>
-<ul class="notes">
-  <li><strong>Not tried on a phone yet.</strong> These scripts were checked against a fake SpringBoard in an automated test suite and against iOS 27.2 simulator class lists; report anything odd with the lines from jinsb's Log tab. If SpringBoard restarts, open jinsb and tap Inject again.</li>
-  <li><strong>Split screen and CarPlay are not included.</strong> A two-app split layout like PanoramicView needs native SpringBoard hooks that a jinsb script cannot reach, and CarPlay apps render their own screens. <a href="notes.html#what-could-not-be-ported-with-jinsb-scripts">Read why</a>.</li>
-  <li><strong>AniClock art:</strong> the “AniClock” pack is the original aniclock artwork by charlie0129 / 日下こかげ and is not CC0; LCD, Prism, Pixel and Pop are built from CC0 packs. See <a href="credits.html">credits</a>.</li>
-  <li><strong>Source format:</strong> plain <a href="repo.json">repo.json</a> and <code>packages/</code> built with jinsb's own <code>tools/make_source.py</code>. Works on iOS 27.0 – 27.2.1 iPhones; some tweaks behave differently on iPhone Duo.</li>
-</ul>
-<footer><span>NewTERM Tweaks · <a href="credits.html">Credits and licences</a> · <a href="notes.html">How it was made</a> · <a href="repo.json">repo.json</a></span><span>Not a fork of jinsb · built with jinsb's source template</span></footer>
-</div></body></html>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 73% 45%,#102531,transparent 47%),#06090e;color:#f2faff;font:16px/1.55 system-ui,sans-serif;min-height:100svh;display:grid;align-items:center}
+main{width:min(940px,90%);margin:48px auto;display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:6%}
+small{color:#89edff;font-weight:600;letter-spacing:.13em;text-transform:uppercase}
+h1{font-size:clamp(76px,10vw,128px);line-height:1;letter-spacing:-.08em;margin:12px 0 20px}
+p{font-size:21px;line-height:1.45;max-width:370px;margin:0 0 28px;color:#b7c9da}
+button{cursor:pointer;color:inherit;font:inherit;background:none;border:none;border-radius:30px;padding:9px 17px}
+nav{border:1px solid #33404a;border-radius:36px;padding:4px;width:fit-content;margin:0 auto 20px}
+[aria-pressed=true]{background:#253845;color:#a3f5ff}
+#copy{color:#06212b;background:#90efff;font-weight:650;padding:13px 24px}
+a{color:#a2c5d7;text-underline-offset:4px}
+aside{font-size:14px;color:#a2b0c0;margin:18px 0}
+figure{margin:0;text-align:center}svg{display:block;margin:0 auto 24px;width:min(270px,100%);border-radius:12%/5.5%;box-shadow:0 0 0 2px #465261,0 0 0 6px #151c24,0 24px 70px #0009;background:#020409}
+#beam{filter:drop-shadow(0 0 6px #63EAFF)}footer{font-size:14px}
+@media(max-width:720px){main{display:flex;flex-direction:column;margin:32px auto;gap:34px;text-align:center}p{font-size:18px;margin:0 auto 18px}svg{width:184px}aside{max-width:345px}button{font-size:15px}}
+</style>
+<main>
+<section>
+<small>jinsb &nbsp; / &nbsp; 2.0.0 beta</small>
+<h1>Bloom</h1>
+<p>A ribbon of light follows your screen’s edge when a notification arrives.</p>
+<button id="copy">Copy source URL</button>
+<aside><a id="url" href="repo.json">https://justaiden9.github.io/</a><br><br>
+Remove Bloom 1.0 first. Add or refresh this URL in <b>Sources</b>, then tap <b>GET</b> on Bloom by Aiden. Enable it, restart jinsb and tap <b>Inject</b>. Flip the test switch to preview.</aside>
+<footer><a href="https://github.com/JustAiden9/justaiden9.github.io">Code &amp; testing notes</a> &nbsp; · &nbsp; <a href="https://github.com/34306/jinsb">Get jinsb</a></footer>
+</section>
+<figure>
+<svg viewBox="0 0 390 844" role="img" aria-label="Simulated notification on an iPhone">
+<defs><radialGradient id="glow"><stop stop-color="#16415b"/><stop offset="1" stop-color="#020409"/></radialGradient></defs>
+<ellipse cx="195" cy="290" rx="280" ry="380" fill="url(#glow)" opacity=".53"/>
+<rect x="115" width="160" height="31" rx="15" fill="black"/>
+<g fill="#d2edf8" text-anchor="middle"><text x="195" y="137" font-size="20">Thursday, April 9</text><text x="191" y="230" font-weight="600" font-size="108" letter-spacing="-7">9:41</text></g>
+<rect x="25" y="580" width="340" height="85" rx="26" fill="#2e3947" opacity=".78"/>
+<image href="icon.png" x="42" y="600" width="45" height="45"/>
+<g fill="white"><text x="100" y="617" font-size="17" font-weight="600">Bloom</text><text x="100" y="639">Test notification</text><text x="308" y="617" opacity=".7" font-size="13">now</text></g>
+<rect x="130" y="826" width="130" height="5" rx="3" fill="#fff"/>
+<g id="beam" stroke="#63EAFF" fill="none" stroke-linecap="round"></g>
+</svg>
+<nav aria-label="Preview animation"><button>Trace</button><button>Pulse</button><button>Echo</button></nav>
+</figure>
+</main>
+<script src="source/tweaks/Bloom/tweak.js"></script>
+<script>
+const copy=document.querySelector('#copy'),beam=document.querySelector('#beam');
+copy.onclick=async()=>{
+ try{await navigator.clipboard.writeText(document.querySelector('#url').textContent);copy.textContent='Copied ✓'}
+ catch{copy.textContent='Copy the URL below'}
+ setTimeout(()=>copy.textContent='Copy source URL',2000);
+};
+const modes=[...document.querySelectorAll('nav button')];
+function preview(mode,automatic){
+ modes.forEach(b=>b.setAttribute('aria-pressed',b===mode));
+ beam.replaceChildren();
+ for(const p of lightPaths(390,844,47,true,mode.textContent,3)){
+  const line=document.createElementNS('http://www.w3.org/2000/svg','path');
+  line.setAttribute('d',p.path.map((v,i)=>(!i?'M':v.length===2?'L':'C')+v.join(' ')).join(' '));
+  line.setAttribute('stroke-width',p.width);
+  line.setAttribute('pathLength',1);
+  beam.append(line);
+  const frames=p.times.map((t,i)=>{
+    const start=p.start?.[i]??0,end=p.end?.[i]??1;
+    return {offset:t,opacity:p.opacity[i]*p.strength,strokeDasharray:(end-start)+' 1',strokeDashoffset:String(-start)};
+  });
+  if(automatic&&matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
+  line.animate(frames,{duration:2500,iterations:automatic?2:1,fill:'forwards'});
+ }
+}
+modes.forEach(b=>b.onclick=()=>preview(b,false));
+preview(modes[0],true);
+</script>
+</html>

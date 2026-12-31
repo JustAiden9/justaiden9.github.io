@@ -1,0 +1,89 @@
+{
+ "id": "io.github.justaiden9.bloom",
+ "name": "Bloom",
+ "version": "2.0.0",
+ "author": "Aiden",
+ "description": "Light travels around the display when a notification arrives. Try Trace, Pulse or Echo.",
+ "section": "Notifications",
+ "prefs": [
+  {
+   "key": "preview",
+   "kind": "switch",
+   "title": "Flip to test animation",
+   "default": false
+  },
+  {
+   "key": "style",
+   "kind": "choice",
+   "title": "Animation",
+   "options": [
+    "Trace",
+    "Pulse",
+    "Echo"
+   ],
+   "default": "Trace"
+  },
+  {
+   "key": "tone",
+   "kind": "choice",
+   "title": "Light",
+   "options": [
+    "Ice",
+    "Orchid",
+    "Citrus",
+    "Custom"
+   ],
+   "default": "Ice"
+  },
+  {
+   "key": "custom",
+   "kind": "text",
+   "title": "Custom hex color",
+   "default": "#70F4FF"
+  },
+  {
+   "key": "seconds",
+   "kind": "slider",
+   "title": "Seconds per pass",
+   "min": 1,
+   "max": 4,
+   "step": 0.1,
+   "default": 2.2
+  },
+  {
+   "key": "passes",
+   "kind": "slider",
+   "title": "Passes",
+   "min": 1,
+   "max": 3,
+   "step": 1,
+   "default": 1
+  },
+  {
+   "key": "weight",
+   "kind": "slider",
+   "title": "Line width",
+   "min": 1,
+   "max": 5,
+   "step": 0.5,
+   "default": 2
+  },
+  {
+   "key": "dim",
+   "kind": "switch",
+   "title": "Dark backdrop while locked",
+   "default": false
+  },
+  {
+   "key": "debug",
+   "kind": "switch",
+   "title": "Log animation triggers",
+   "default": false
+  },
+  {
+   "kind": "note",
+   "title": "After injection, change the test switch in either direction. The backdrop fades automatically and never changes screen power."
+  }
+ ],
+ "script": "// Shared geometry for Core Animation and the web preview. Each path starts\n// near the camera and travels along one half of the display.\nfunction lightPaths(w, h, radius, notch, style, weight) {\n  const m = w / 2, output = [];\n  for (const sign of [-1, 1]) {\n    const x = d => m + sign * d;\n    for (let i = 0; i < (style === \"Echo\" ? 3 : 1); i++) {\n      const pad = 3 + weight / 2 + i * 7;\n      const r = Math.max(4, radius - pad), edge = m - pad;\n      const d = notch ? Math.min(84, m * 0.46) : 0;\n      const path = notch\n        ? [[m, 34 + pad], [x(d-20), 34 + pad],\n           [x(d+6), 34+pad, x(d-8), pad, x(d+11), pad]]\n        : [[m,pad]];\n      const a = edge - r;\n      path.push([x(a),pad], [x(edge-.448*r),pad,x(edge),pad+.448*r,x(edge),pad+r],\n        [x(edge),h-pad-r], [x(edge),h-pad-.448*r,x(edge-.448*r),h-pad,x(a),h-pad], [m,h-pad]);\n      const pulse = style === \"Pulse\";\n      output.push({path, times:[0,.015+i*.075,.19+i*.075,.53+i*.075,.81+i*.075,1],\n        opacity:pulse ? [0,.05,1,.77,.29,0] : [0,0,1,1,.84,0],\n        start:pulse ? null : [0,0,0,.13,.79,1],\n        end:pulse ? null : [0,0,.23,.88,1,1],\n        width:weight*(1-i*.19), strength:1-i*.24});\n    }\n  }\n  return output;\n}\n\nfunction installBloom() {\n  let windowRef, current, generation = 0, previous = -Infinity;\n  let test = !!pref(\"preview\"), running = true;\n  const visited = new Map();\n  const supports = (obj, name) => obj && obj.call(\"respondsToSelector:\", name);\n  const read = (obj, key) => supports(obj,key) ? obj.call(key) : null;\n  const limit = (key, fallback, low, high) =>\n    Math.min(high, Math.max(low, Number(pref(key)) || fallback));\n  function dismiss() {\n    if (windowRef) windowRef.setHidden_(true);\n    if (current) current.removeFromSuperview();\n    current = null;\n  }\n  function panel() {\n    const app = cls(\"UIApplication\").sharedApplication();\n    const scene = read(app,\"embeddedDisplayWindowScene\") ||\n      read(read(app,\"windowSceneManager\"),\"embeddedDisplayWindowScene\");\n    if (!scene) throw Error(\"No display scene\");\n    if (!windowRef) {\n      const win = cls(\"UIWindow\").alloc().initWithWindowScene_(scene);\n      win.setUserInteractionEnabled_(false);\n      win.setBackgroundColor_(cls(\"UIColor\").clearColor());\n      win.setWindowLevel_(100000);\n      whenGone(win,\"setHidden:\",1);\n      windowRef = win;\n    }\n    windowRef.setFrame_(scene.coordinateSpace().bounds());\n    return windowRef;\n  }\n  function illuminate(locked, token) {\n    dismiss();\n    const win = panel(), rect = win.bounds();\n    const w = rect[2], h = rect[3], screen = win.windowScene().screen();\n    const radius = Number(read(screen,\"_displayCornerRadius\")) || (w < 500 ? 46 : 22);\n    const inset = win.safeAreaInsets()[0];\n    const notch = h > w && w < 500 && ((inset >= 40 && inset < 55) ||\n      (!inset && /^iPhone1[1-4],/.test(device.model)));\n    const seconds = limit(\"seconds\",2.2,1,4), count = Math.round(limit(\"passes\",1,1,3));\n    const colors = {Ice:\"63EAFF\",Orchid:\"D08BFF\",Citrus:\"FFCF45\",Custom:pref(\"custom\")};\n    const hex = String(colors[pref(\"tone\")] || \"\").trim().replace(/^#/,\"\");\n    const code = parseInt(/^[\\da-f]{6}$/i.test(hex) ? hex : \"63EAFF\",16);\n    const tint = cls(\"UIColor\").colorWithRed_green_blue_alpha_(\n      (code >> 16)/255, ((code >> 8)&255)/255, (code&255)/255, 1);\n    const root = cls(\"UIView\").alloc().initWithFrame_(rect);\n    current = root;\n    root.setUserInteractionEnabled_(false);\n    function animate(layer, property, times, values, repeats) {\n      const motion = cls(\"CAKeyframeAnimation\").animationWithKeyPath_(property);\n      motion.setDuration_(repeats ? seconds : seconds * count);\n      motion.setRepeatCount_(repeats ? count : 1);\n      motion.setKeyTimes_(times);\n      motion.setValues_(values);\n      layer.addAnimation_forKey_(motion, property);\n    }\n    if (locked && pref(\"dim\")) {\n      const shade = cls(\"UIView\").alloc().initWithFrame_(rect);\n      shade.setBackgroundColor_(cls(\"UIColor\").blackColor());\n      shade.layer().setOpacity_(0);\n      root.addSubview_(shade);\n      animate(shade.layer(),\"opacity\",[0,.06,.83,1],[0,.94,.94,0],false);\n    }\n    const paths = lightPaths(w,h,radius,notch,pref(\"style\"),limit(\"weight\",2,1,5));\n    for (const p of paths) {\n      const curve = cls(\"UIBezierPath\").bezierPath();\n      curve.moveToPoint_(p.path[0]);\n      for (const points of p.path.slice(1)) {\n        if (points.length === 2) curve.addLineToPoint_(points);\n        else curve.addCurveToPoint_controlPoint1_controlPoint2_(points.slice(4),points.slice(0,2),points.slice(2,4));\n      }\n      const line = cls(\"CAShapeLayer\").layer();\n      line.setFrame_(rect);\n      line.setPath_(curve.CGPath());\n      line.setFillColor_(null);\n      line.setStrokeColor_(tint.CGColor());\n      line.setLineWidth_(p.width);\n      line.setLineCap_(\"round\");\n      line.setShadowColor_(tint.CGColor());\n      line.setShadowOffset_([0,0]);\n      line.setShadowRadius_(5);\n      line.setShadowOpacity_(.95);\n      line.setOpacity_(0);\n      root.layer().addSublayer_(line);\n      animate(line,\"opacity\",p.times,p.opacity.map(v=>v*p.strength),true);\n      if (p.start) {\n        animate(line,\"strokeStart\",p.times,p.start,true);\n        animate(line,\"strokeEnd\",p.times,p.end,true);\n      }\n    }\n    win.addSubview_(root);\n    win.setHidden_(false);\n    after(seconds*count+.15, () => { if (generation === token) dismiss(); });\n  }\n  function queue(source, delay) {\n    const token = ++generation;\n    after(delay, () => {\n      if (!running || token !== generation) return;\n      try {\n        const manager = read(cls(\"SBLockScreenManager\"),\"sharedInstanceForMainDisplay\");\n        illuminate(!!read(manager,\"isUILocked\"), token);\n        if (pref(\"debug\") || source === \"test\") log(\"Bloom played\",source);\n      } catch (e) { log(\"Bloom display error\", String(e)); dismiss(); }\n    });\n  }\n  function receive(request, source) {\n    if (!running || !request) return;\n    const now = Date.now();\n    const stamp = Number(read(read(request,\"timestamp\"),\"timeIntervalSince1970\"));\n    if (stamp && now - stamp*1000 > 10000) return;\n    const id = read(request,\"notificationIdentifier\");\n    for (const [key,time] of visited) if (now-time > 10000) visited.delete(key);\n    if (id && visited.has(String(id))) return;\n    if (id) visited.set(String(id),now);\n    if (now-previous < 600) return;\n    previous = now;\n    queue(source,source === \"list\" ? .28 : .045);\n  }\n  function listen(name, method, source) {\n    return hook(name,method,(_self,original,request) => {\n      const result = original(request);\n      try { receive(request,source); } catch(e) { log(\"Bloom event error\",String(e)); }\n      return result;\n    });\n  }\n  const banner = listen(\"SBNotificationBannerDestination\",\"postNotificationRequest:\",\"banner\");\n  const list = listen(\"NCNotificationStructuredListViewController\",\"insertNotificationRequest:\",\"list\");\n  log(\"Bloom • banner\",banner,\"list\",list);\n  onPrefs(() => {\n    const next = !!pref(\"preview\");\n    if (running && next !== test) queue(\"test\",.08);\n    test = next;\n  });\n  onSwitch(on => {\n    running = !!on;\n    if (!running) { generation++; dismiss(); visited.clear(); previous = -Infinity; }\n  });\n}\nif (typeof hook === \"function\") installBloom();\n"
+}
