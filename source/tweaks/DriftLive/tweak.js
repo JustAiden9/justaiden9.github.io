@@ -89,7 +89,8 @@ function findContainer() {
       if (app) {
         const url = app.dataContainerURL();
         if (url) {
-          const p = String(url.path());
+          let p = String(url.path());
+          if (p.indexOf("/var/") === 0) p = "/private" + p;
           if (p && p[0] === "/") return p;
         }
       }

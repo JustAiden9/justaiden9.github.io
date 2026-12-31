@@ -1,7 +1,7 @@
 {
   "id": "io.github.justaiden9.drift",
   "name": "Drift",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Aiden",
   "section": "Lock Screen",
   "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes on the Lock Screen and Home Screen.",
