@@ -155,7 +155,57 @@ function coverSheet() {
   } catch (e) {}
   return views("CSCoverSheetView")[0] || null;
 }
+// Finds the view whose next responder is a controller of this class name.
+// iOS 17+ hosts the Home Screen wallpaper in a PBUIPosterHomeViewController
+// inside SBWallpaperController's private wallpaper window (below the home
+// screen window), not in a PBUIWallpaperView in SBHomeScreenWindow.
+function viewOfController(root, name) {
+  let level = [root];
+  for (let depth = 0; depth < 8 && level.length; depth++) {
+    const next = [];
+    for (let i = 0; i < level.length; i++) {
+      const v = level[i];
+      let responder = null;
+      try { responder = v.nextResponder(); } catch (e) {}
+      if (responder) {
+        let cname = "";
+        try { cname = String(responder.class()); } catch (e) {}
+        if (cname === name) return v;
+      }
+      let children = null;
+      try { children = v.subviews(); } catch (e) {}
+      if (children) {
+        for (let j = 0; j < children.length; j++) next.push(children[j]);
+      }
+    }
+    level = next;
+  }
+  return null;
+}
+
+function homePosterHost() {
+  try {
+    const controllerClass = cls("SBWallpaperController");
+    if (!controllerClass) return null;
+    let controller = null;
+    if (controllerClass.respondsToSelector_("sharedInstance")) controller = controllerClass.sharedInstance();
+    else if (controllerClass.respondsToSelector_("sharedInstanceIfExists")) controller = controllerClass.sharedInstanceIfExists();
+    if (!controller) return null;
+    for (const key of ["wallpaperWindow", "_wallpaperWindow"]) {
+      try {
+        const win = controller.valueForKey_(key);
+        if (!win) continue;
+        const view = viewOfController(win, "PBUIPosterHomeViewController");
+        if (view) return view;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
 function homeWallpaper() {
+  const poster = homePosterHost();
+  if (poster) return poster;
   let fallback = null;
   for (const name of HOME_VIEWS) {
     if (!cls(name)) continue;
