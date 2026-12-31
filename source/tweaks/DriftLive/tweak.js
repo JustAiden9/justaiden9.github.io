@@ -16,7 +16,16 @@ const APP_ID = "dev.aiden.Drift";
 const ACTIVE_REL = "Library/Application Support/Drift/Active";
 const MANIFEST_REL = ACTIVE_REL + "/manifest.json";
 const CACHE_BASE = "/var/mobile/Media/jinsb_drift";
-const HOME_VIEWS = ["SBWallpaperView", "SBFWallpaperView", "SBHomeScreenWallpaperView", "SBFStaticWallpaperView"];
+// iOS 26/27 moved the home screen wallpaper to PaperBoardUI's PBUIWallpaperView
+// (PBUIWallpaperViewController's homescreenWallpaperView); the SBF/SB names are
+// kept for older systems.
+const HOME_VIEWS = [
+  "PBUIWallpaperView",
+  "SBFWallpaperView",
+  "SBHomeScreenWallpaperView",
+  "SBWallpaperView",
+  "SBFStaticWallpaperView"
+];
 const GRAVITY = {
   fill: "AVLayerVideoGravityResizeAspectFill",
   fit: "AVLayerVideoGravityResizeAspect",
@@ -147,12 +156,26 @@ function coverSheet() {
   return views("CSCoverSheetView")[0] || null;
 }
 function homeWallpaper() {
+  let fallback = null;
   for (const name of HOME_VIEWS) {
     if (!cls(name)) continue;
-    const v = views(name)[0];
-    if (v) return v;
+    const list = views(name);
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      let windowClass = "";
+      try {
+        const win = v.window();
+        if (win) windowClass = String(win.class());
+      } catch (e) {}
+      if (windowClass === "SBHomeScreenWindow") return v;
+      // Anything outside the cover sheet is a better home candidate than a
+      // lock-screen poster view. (PBUIWallpaperView is used by both.)
+      if (windowClass.indexOf("CoverSheet") >= 0) continue;
+      if (windowClass.indexOf("SBHomeScreen") >= 0) return v;
+      if (!fallback) fallback = v;
+    }
   }
-  return null;
+  return fallback;
 }
 function webClass() {
   let k = cls("WKWebView");
@@ -301,8 +324,11 @@ function attach(place) {
 
 function lockShowing() {
   try {
-    const m = cls("SBCoverSheetPresentationManager").sharedInstance();
-    if (m.respondsToSelector_("isVisible")) return !!m.isVisible();
+    const manager = cls("SBCoverSheetPresentationManager");
+    if (manager && manager.respondsToSelector_("sharedInstance")) {
+      const m = manager.sharedInstance();
+      if (m && m.respondsToSelector_("isVisible")) return !!m.isVisible();
+    }
   } catch (e) {}
   try { return !!cls("SBLockScreenManager").sharedInstance().isUILocked(); } catch (e) { return true; }
 }
