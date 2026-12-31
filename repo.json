@@ -31,8 +31,9 @@
    "author": "Aiden",
    "description": "Turns the Home Screen dock into a paged carousel of all your apps, with reflections, page arrows and a position indicator. Inspired by Drift and InfiniDock.",
    "section": "Dock",
+   "only": "bar",
    "file": "packages/com.newterm.dockflow-1.0.0.json",
-   "sha256": "ef47ba89b9608e124916666d281598df2d13aab7d41c4e2c078c9e968556cf9d",
+   "sha256": "feaa088f593551d7d54dacac23026a260a55a64efbf617b522bb22c52554df62",
    "icon": "icons/com.newterm.dockflow.png"
   },
   {
@@ -42,8 +43,9 @@
    "author": "Aiden",
    "description": "A vertical dock on the left or right edge of the Home Screen, with room for recent apps and a Spotlight button, while the app grid makes space for it. Inspired by Solo.",
    "section": "Home Screen",
+   "only": "bar",
    "file": "packages/com.newterm.sidedock-1.0.0.json",
-   "sha256": "c23ca8cdf65c7ac8fa04f8ce64d302f741cd148d5f8e169d9149a4da57130239",
+   "sha256": "02931cd5bdccac64d12a9d4e16b78ae3eb5678be63f57eba0cf8281a00be66be",
    "icon": "icons/com.newterm.sidedock.png"
   },
   {

@@ -5,6 +5,7 @@
  "author": "Aiden",
  "description": "A vertical dock on the left or right edge of the Home Screen, with room for recent apps and a Spotlight button, while the app grid makes space for it. Inspired by Solo.",
  "section": "Home Screen",
+ "only": "bar",
  "prefs": [
   {
    "key": "edge",

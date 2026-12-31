@@ -5,6 +5,7 @@
  "author": "Aiden",
  "description": "Turns the Home Screen dock into a paged carousel of all your apps, with reflections, page arrows and a position indicator. Inspired by Drift and InfiniDock.",
  "section": "Dock",
+ "only": "bar",
  "prefs": [
   {
    "key": "style",
