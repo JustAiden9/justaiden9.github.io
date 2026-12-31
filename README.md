@@ -1,4 +1,19 @@
-# Bloom for jinsb · 2.1.0 beta
+# Aiden's tweaks for jinsb
+
+This source currently contains **Bloom** (notification lighting) and **Drift** (live wallpapers selected in the Drift app).
+
+## Drift
+
+DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift. Drift writes `Library/Application Support/Drift/Active/manifest.json` in its own container; the tweak reads it, stages the files for SpringBoard and shows the wallpaper on the lock screen and/or home screen. Video loops use `AVQueuePlayer`; web pages and layered scenes use `WKWebView`.
+
+1. Add https://justaiden9.github.io/ in jinsb → Sources.
+2. Install **Drift** and enable it, then tap **Inject** on the Log tab. Keep jinsb in the background.
+3. In the Drift app, open a wallpaper and tap **Apply**. Changes apply within a second; no re-inject is needed.
+4. Interactive HTML pages can be given touch input in Drift's Apply sheet. Leave it off for clocks and animations.
+
+`source/tweaks/DriftLive/tweak.js` is the tweak. It was tested with a mocked jinsb bridge and the Drift payload generator; real SpringBoard delivery still needs a device test.
+
+## Bloom for jinsb · 2.1.0 beta
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 

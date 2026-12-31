@@ -1,6 +1,6 @@
 {
- "name": "Aiden • Bloom",
- "description": "Notification lighting for jinsb.",
+ "name": "Aiden • Tweaks",
+ "description": "Notification lighting for jinsb and live wallpapers for Drift.",
  "packages": [
   {
    "id": "io.github.justaiden9.bloom",
@@ -12,6 +12,17 @@
    "file": "packages/io.github.justaiden9.bloom-2.1.0.json",
    "sha256": "1687395c1ed2fe81b867f53ccd76a4cc6a0b819d79e1700c7c424d1b71c1f01d",
    "icon": "icons/io.github.justaiden9.bloom.png"
+  },
+  {
+   "id": "io.github.justaiden9.drift",
+   "name": "Drift",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes on the Lock Screen and Home Screen.",
+   "section": "Lock Screen",
+   "file": "packages/io.github.justaiden9.drift-1.0.0.json",
+   "sha256": "1446427f488899b56b705a17e397351da8b79398b0d8351b84d59bdc10b79e17",
+   "icon": "icons/io.github.justaiden9.drift.png"
   }
  ],
  "icon": "icon.png"
