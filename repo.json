@@ -43,7 +43,7 @@
    "description": "Snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
    "section": "Lock Screen",
    "file": "packages/io.github.justaiden9.snowfall-1.0.0.json",
-   "sha256": "aeeeeeaecb07abc1189433e79fa830a360ee68a99d93b47a4b440af8ff31b7b8",
+   "sha256": "d8eea5e5a12f17d9e47a44dcc7167963cc86e5e29d4f7d3f11860597d66a02f3",
    "icon": "icons/io.github.justaiden9.snowfall.png"
   }
  ],
