@@ -22,13 +22,13 @@ DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift.
 
 ## Snowfall
 
-Snowfall (`io.github.justaiden9.snowfall`) adds a `CAEmitterLayer` of snowflakes to the Lock Screen (`CSMainPageView`) and Home Screen (`SBRootFolderView`). Settings in jinsb: **Show Snow On** (Both, Lock Screen or Home Screen), **Snowflake** (Snowflake, Soft Dot or Star), **Colour** (White, Ice, Pink or Gold), **Snowflakes per second**, **Speed (%)**, **Wind (negative = left)**, **Flake size (%)** and **Home Screen: In front of icons**. Changes rebuild the emitter right away, and turning the tweak off removes the snow layers.
+Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation snowflakes natively on the Lock Screen (`CSCoverSheetView` inside `SBCoverSheetWindow`) and Home Screen (`SBRootFolderView` inside `SBHomeScreenWindow`) so snow stays visible while locked, moves smoothly with the Cover Sheet and never appears on top of apps. Settings in jinsb: **Show Snow On** (Both, Lock Screen or Home Screen), **Snowflake** (Snowflake, Soft Dot or Star), **Colour** (White, Ice, Pink or Gold), **Snowfall density**, **Speed (%)**, **Wind (negative = left)**, **Flake size (%)** and **Home Screen: In front of icons**. Slider changes are debounced so dragging never stalls SpringBoard, toggling **In front of icons** reorders the layer in place, and turning the tweak off removes every snow view cleanly.
 
 1. Add https://justaiden9.github.io/ in jinsb → Sources.
 2. Install **Snowfall**, enable it, then tap **Inject** on the Log tab. Keep jinsb in the background.
-3. Adjust speed, wind, flake size and the other settings in jinsb; snow updates as soon as a setting changes.
+3. Adjust density, speed, wind, flake size and the other settings in jinsb; snow updates cleanly after changes.
 
-`source/tweaks/Snowfall/tweak.js` is the tweak. Its snowflake pictures are embedded as base64 PNGs so it ships as one JavaScript file. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
+`source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale across three parallax depth bands. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
 ## Bloom for jinsb · 2.1.2 beta
 

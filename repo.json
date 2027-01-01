@@ -38,12 +38,12 @@
   {
    "id": "io.github.justaiden9.snowfall",
    "name": "Snowfall",
-   "version": "1.0.0",
+   "version": "1.1.0",
    "author": "Aiden",
-   "description": "Snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
+   "description": "Depth-layered snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.snowfall-1.0.0.json",
-   "sha256": "d8eea5e5a12f17d9e47a44dcc7167963cc86e5e29d4f7d3f11860597d66a02f3",
+   "file": "packages/io.github.justaiden9.snowfall-1.1.0.json",
+   "sha256": "f1d5124745448bca57b81b675292a102ea6e3bece25c0ebc741bda7ca6388141",
    "icon": "icons/io.github.justaiden9.snowfall.png"
   }
  ],
