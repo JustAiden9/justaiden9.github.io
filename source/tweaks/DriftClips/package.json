@@ -1,14 +1,14 @@
 {
   "id": "io.github.justaiden9.driftclips",
   "name": "Drift Clips",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Aiden",
   "section": "Lock Screen",
   "description": "Optional one-shot wake and lock transition videos for Drift wallpapers, played over the Drift live loop when unlocking and locking.",
   "prefs": [
     {
       "kind": "note",
-      "title": "Install and turn on Drift Clips alongside Drift. Pick an Unlock clip and a Lock clip in Drift's Apply sheet under Wake and lock clips, then apply a wallpaper. This tweak reads the same Drift manifest and does nothing when no clips are selected or Drift is not active. Keep jinsb injected in the background."
+      "title": "Install and turn on Drift Clips alongside Drift. Pick an Unlock clip and a Lock clip in Drift's Apply sheet under Wake and lock clips, then apply a wallpaper. This tweak reads the same Drift manifest and does nothing when no clips are selected or Drift is not active. Clips are muted and mix with other apps' audio, so music and Picture in Picture keep playing. Keep jinsb injected in the background."
     }
   ]
 }

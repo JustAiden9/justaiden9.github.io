@@ -147,6 +147,88 @@ function screenSize() {
   return [b[2], b[3]];
 }
 
+// ---------------- audio session ----------------
+// AVPlayer activates SpringBoard's shared audio session as soon as it starts
+// playing, even when the player is muted. The default category does not mix
+// with other apps, so a silent video wallpaper interrupts whatever is playing
+// elsewhere: music pauses and a Picture in Picture video (YouTube) stops as
+// soon as the Home Screen wallpaper appears. Keep the session in
+// Ambient + MixWithOthers while DriftLive has a video, so the loop joins other
+// playback as a secondary source, and put the previous category back when the
+// video goes away.
+let savedAudioCategory = null;
+let savedAudioOptions = 0;
+
+function audioSessionClass() {
+  let k = cls("AVAudioSession");
+  if (!k) {
+    try {
+      const b = cls("NSBundle").bundleWithPath_("/System/Library/Frameworks/AVFAudio.framework");
+      if (b) b.load();
+    } catch (e) {}
+    k = cls("AVAudioSession");
+  }
+  return k;
+}
+function audioSession() {
+  const k = audioSessionClass();
+  if (!k) return null;
+  try { return k.sharedInstance(); } catch (e) { return null; }
+}
+function audioCategory(session) {
+  try {
+    if (session.respondsToSelector_ && !session.respondsToSelector_("category")) return null;
+    const value = session.category();
+    return value ? String(value) : null;
+  } catch (e) { return null; }
+}
+function audioOptions(session) {
+  try {
+    if (session.respondsToSelector_ && !session.respondsToSelector_("categoryOptions")) return 0;
+    return Number(session.categoryOptions()) || 0;
+  } catch (e) { return 0; }
+}
+function setAudioCategory(session, category, options) {
+  try {
+    if (session.respondsToSelector_ && session.respondsToSelector_("setCategory:mode:options:error:")) {
+      return !!session.setCategory_mode_options_error_(category, "AVAudioSessionModeDefault", options, null);
+    }
+    if (session.respondsToSelector_ && session.respondsToSelector_("setCategory:withOptions:error:")) {
+      return !!session.setCategory_withOptions_error_(category, options, null);
+    }
+  } catch (e) {}
+  return false;
+}
+// Make SpringBoard's audio session a mixing (secondary) source. Safe to call
+// before every play: it does nothing while the session is already Ambient.
+function mixAudioSession() {
+  const session = audioSession();
+  if (!session) return false;
+  const category = audioCategory(session);
+  if (category === "AVAudioSessionCategoryAmbient") return true;
+  if (category && !savedAudioCategory) {
+    savedAudioCategory = category;
+    savedAudioOptions = audioOptions(session);
+  }
+  // Ambient mixes with other audio by definition and still honours the
+  // Ring/Silent switch (AVAudioSessionCategoryOptionMixWithOthers = 1).
+  const ok = setAudioCategory(session, "AVAudioSessionCategoryAmbient", 1);
+  if (!ok) {
+    savedAudioCategory = null;
+    savedAudioOptions = 0;
+    say("audio", "could not set the mixing audio category");
+  }
+  return ok;
+}
+function restoreAudioSession() {
+  if (!savedAudioCategory) return;
+  const category = savedAudioCategory, options = savedAudioOptions;
+  savedAudioCategory = null;
+  savedAudioOptions = 0;
+  const session = audioSession();
+  if (session) setAudioCategory(session, category, options);
+}
+
 // ---------------- where the active wallpaper comes from ----------------
 function findContainer() {
   // LSApplicationProxy is available in SpringBoard and gives the container
@@ -487,6 +569,7 @@ function clearVisuals() {
   looper = null;
   prerollUntil = 0;
   manifest = null;
+  restoreAudioSession();
 }
 
 function prepareVideo() {
@@ -699,6 +782,9 @@ function playOrPause(state) {
   if (!run && awake && Date.now() < prerollUntil) run = true;
   cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player);
   if (!run) { player.pause(); return; }
+  // A muted AVPlayer still activates SpringBoard's audio session on play;
+  // make it mix first so the loop never interrupts music or a PiP video.
+  mixAudioSession();
   player.play();
   // When the display goes dark SpringBoard pauses the video itself.
   player.call("performSelector:withObject:afterDelay:", "pause", null, 3);

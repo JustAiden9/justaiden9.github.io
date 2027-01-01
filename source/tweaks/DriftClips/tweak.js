@@ -78,6 +78,77 @@ function screenSize() {
   return [b[2], b[3]];
 }
 
+// ---------------- audio session ----------------
+// Clips are muted, but AVPlayer activates SpringBoard's shared audio session
+// as soon as it starts playing, even when muted. Without mixing, a lock or
+// unlock clip would pause music or a Picture in Picture video. Join other
+// playback as a secondary source for the length of the clip, then restore.
+let savedAudioCategory = null;
+let savedAudioOptions = 0;
+
+function audioSession() {
+  let k = cls("AVAudioSession");
+  if (!k) {
+    try {
+      const b = cls("NSBundle").bundleWithPath_("/System/Library/Frameworks/AVFAudio.framework");
+      if (b) b.load();
+    } catch (e) {}
+    k = cls("AVAudioSession");
+  }
+  if (!k) return null;
+  try { return k.sharedInstance(); } catch (e) { return null; }
+}
+function audioCategory(session) {
+  try {
+    if (session.respondsToSelector_ && !session.respondsToSelector_("category")) return null;
+    const value = session.category();
+    return value ? String(value) : null;
+  } catch (e) { return null; }
+}
+function audioOptions(session) {
+  try {
+    if (session.respondsToSelector_ && !session.respondsToSelector_("categoryOptions")) return 0;
+    return Number(session.categoryOptions()) || 0;
+  } catch (e) { return 0; }
+}
+function setAudioCategory(session, category, options) {
+  try {
+    if (session.respondsToSelector_ && session.respondsToSelector_("setCategory:mode:options:error:")) {
+      return !!session.setCategory_mode_options_error_(category, "AVAudioSessionModeDefault", options, null);
+    }
+    if (session.respondsToSelector_ && session.respondsToSelector_("setCategory:withOptions:error:")) {
+      return !!session.setCategory_withOptions_error_(category, options, null);
+    }
+  } catch (e) {}
+  return false;
+}
+function mixAudioSession() {
+  const session = audioSession();
+  if (!session) return false;
+  const category = audioCategory(session);
+  if (category === "AVAudioSessionCategoryAmbient") return true;
+  if (category && !savedAudioCategory) {
+    savedAudioCategory = category;
+    savedAudioOptions = audioOptions(session);
+  }
+  // Ambient + AVAudioSessionCategoryOptionMixWithOthers (1).
+  const ok = setAudioCategory(session, "AVAudioSessionCategoryAmbient", 1);
+  if (!ok) {
+    savedAudioCategory = null;
+    savedAudioOptions = 0;
+    say("audio", "could not set the mixing audio category");
+  }
+  return ok;
+}
+function restoreAudioSession() {
+  if (!savedAudioCategory) return;
+  const category = savedAudioCategory, options = savedAudioOptions;
+  savedAudioCategory = null;
+  savedAudioOptions = 0;
+  const session = audioSession();
+  if (session) setAudioCategory(session, category, options);
+}
+
 function findContainer() {
   try {
     const proxy = cls("LSApplicationProxy");
@@ -262,6 +333,7 @@ function clearClip() {
   clip = null;
   try { current.player.pause(); } catch (e) {}
   try { current.box.removeFromSuperview(); } catch (e) {}
+  restoreAudioSession();
 }
 
 function insertClipView(host, drift, box) {
@@ -319,12 +391,14 @@ function playClip(kind) {
       return false;
     }
     clip = { kind: kind, box: box, player: player, startedAt: Date.now(), played: false, duration: 0 };
+    mixAudioSession();
     try { player.play(); } catch (e) {}
     say("clips", "playing " + kind + " " + rel);
     return true;
   } catch (e) {
     try { if (player) player.pause(); } catch (e2) {}
     try { if (box) box.removeFromSuperview(); } catch (e2) {}
+    restoreAudioSession();
     say("clips", "failed: " + e);
     return false;
   }
