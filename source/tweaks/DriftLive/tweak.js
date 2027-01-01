@@ -43,9 +43,14 @@ let manifestStamp = "";
 let retryAt = 0;
 let nextScan = 0;
 let asleep = false;
-let player = null, looper = null;
-let playerRunning = false;
-let prerollUntil = 0;
+let batteryMonitoringInit = false;
+const players = { lock: null, home: null };
+const loopers = { lock: null, home: null };
+const playerRunning = { lock: false, home: false };
+const prerollUntil = { lock: 0, home: 0 };
+let playlistIndex = 0;
+let playlistChangedAt = 0;
+let wasLockedForPlaylist = false;
 let frontBundle = null;
 let tiltMotion = null, tiltMode = "", tiltRunning = false, tiltRetryAt = 0;
 let tiltX = 0, tiltY = 0;
@@ -77,9 +82,23 @@ function prefValue(key, fallback) {
   } catch (e) {}
   return fallback;
 }
-function smartPauseEnabled() {
-  const value = prefValue("smartPause", true);
+function boolPref(key, fallback) {
+  const value = prefValue(key, fallback);
   return !(value === false || value === 0 || value === "0" || value === "false" || value === "");
+}
+function smartPauseEnabled() {
+  return boolPref("smartPause", true);
+}
+function thermalPauseEnabled() {
+  return boolPref("thermalPause", true);
+}
+function lowBatteryPauseEnabled() {
+  return boolPref("lowBatteryPause", true);
+}
+function lowBatteryThreshold() {
+  const raw = Number(prefValue("lowBatteryPercent", 15));
+  if (!Number.isFinite(raw)) return 15;
+  return Math.max(5, Math.min(40, raw));
 }
 function lowPowerMode() {
   try {
@@ -88,8 +107,59 @@ function lowPowerMode() {
     const info = clsInfo.processInfo();
     if (!info) return false;
     if (info.respondsToSelector_ && !info.respondsToSelector_("isLowPowerModeEnabled")) return false;
+    if (typeof info.isLowPowerModeEnabled !== "function") return false;
     return !!info.isLowPowerModeEnabled();
   } catch (e) { return false; }
+}
+function thermalThrottled() {
+  if (!thermalPauseEnabled()) return false;
+  try {
+    const clsInfo = cls("NSProcessInfo");
+    if (!clsInfo) return false;
+    const info = clsInfo.processInfo();
+    if (!info) return false;
+    if (info.respondsToSelector_ && !info.respondsToSelector_("thermalState")) return false;
+    if (typeof info.thermalState !== "function") return false;
+    // NSProcessInfoThermalStateSerious = 2, NSProcessInfoThermalStateCritical = 3
+    return Number(info.thermalState()) >= 2;
+  } catch (e) { return false; }
+}
+function lowBatteryPaused() {
+  if (!lowBatteryPauseEnabled()) return false;
+  try {
+    const devClass = cls("UIDevice");
+    if (!devClass || typeof devClass.currentDevice !== "function") return false;
+    const dev = devClass.currentDevice();
+    if (!dev) return false;
+    if (!batteryMonitoringInit) {
+      batteryMonitoringInit = true;
+      try {
+        if ((!dev.respondsToSelector_ || dev.respondsToSelector_("setBatteryMonitoringEnabled:")) &&
+            typeof dev.setBatteryMonitoringEnabled_ === "function") {
+          dev.setBatteryMonitoringEnabled_(true);
+        }
+      } catch (e) {}
+    }
+    if ((!dev.respondsToSelector_ || dev.respondsToSelector_("batteryState")) &&
+        typeof dev.batteryState === "function") {
+      const st = Number(dev.batteryState());
+      // UIDeviceBatteryStateCharging = 2, UIDeviceBatteryStateFull = 3
+      if (st === 2 || st === 3) return false;
+    }
+    if ((dev.respondsToSelector_ && !dev.respondsToSelector_("batteryLevel")) ||
+        typeof dev.batteryLevel !== "function") {
+      return false;
+    }
+    const level = Number(dev.batteryLevel());
+    if (!Number.isFinite(level) || level < 0) return false;
+    // Round to 0.1% so IEEE-754 Float32 values like 0.15000000596 match <= 15%.
+    return Math.round(level * 1000) / 10 <= lowBatteryThreshold();
+  } catch (e) { return false; }
+}
+function powerAwake() {
+  if (thermalThrottled() || lowBatteryPaused()) return false;
+  if (smartPauseEnabled() && (lowPowerMode() || !screenIsOn())) return false;
+  return true;
 }
 function screenIsOn() {
   try {
@@ -796,8 +866,8 @@ function homeWallpaperTarget() {
   return homeAnchorTarget();
 }
 
-// Lock screen keeps the overlay at the back of CSMainPageView (above any
-// full-screen wallpaper/poster/background sibling) or CSCoverSheetView.
+// Lock screen keeps the overlay at index 0 of CSCoverSheetView so the clock
+// stays strictly visible above it.
 // Home Screen inserts above/below the target sibling (between poster and
 // floating/dimming views), or on top of host.
 function insertOverlay(box, host, place, target) {
@@ -879,9 +949,202 @@ function syncHomeLayout() {
   }
 }
 
+// ---------------- per-place specs & playlist helpers ----------------
+function isValidKind(k) {
+  return k === "video" || k === "web";
+}
+function clamp01(v) {
+  return Math.min(1, Math.max(0, Number(v) || 0));
+}
+function clampRate(v) {
+  if (v === undefined || v === null) return 1;
+  const r = Number(v);
+  if (!Number.isFinite(r) || r <= 0) return 1;
+  return Math.max(0.25, Math.min(2.0, r));
+}
+function boolFlag(v) {
+  return v === true || v === 1 || v === "1" || v === "true";
+}
+function pickField(primary, fallback, key) {
+  if (primary && primary[key] !== undefined && primary[key] !== null) return primary[key];
+  if (fallback && fallback[key] !== undefined && fallback[key] !== null) return fallback[key];
+  return undefined;
+}
+function hasPlaylist(m) {
+  return !!(m && m.playlist && Array.isArray(m.playlist.items) && m.playlist.items.length >= 2);
+}
+function playlistMode(pl) {
+  const m = String((pl && pl.mode) || "interval").toLowerCase();
+  if (m === "daynight") return "dayNight";
+  if (m === "unlock") return "unlock";
+  return "interval";
+}
+function playlistIntervalMs(pl) {
+  const raw = Number(pl && pl.intervalMinutes);
+  const mins = Number.isFinite(raw) ? Math.max(1, Math.min(1440, raw)) : 30;
+  return mins * 60000;
+}
+function clampHour(v, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(23, n));
+}
+function currentHour() {
+  try {
+    if (typeof Date === "function") {
+      const d = new Date();
+      if (d && typeof d.getHours === "function") return d.getHours();
+    }
+  } catch (e) {}
+  try {
+    const ms = Number(Date.now());
+    if (Number.isFinite(ms)) return Math.floor((((ms % 86400000) + 86400000) % 86400000) / 3600000);
+  } catch (e) {}
+  return 12;
+}
+function dayNightIndex(pl) {
+  const dayStart = clampHour(pl && pl.dayStartHour, 7);
+  const nightStart = clampHour(pl && pl.nightStartHour, 19);
+  const hour = currentHour();
+  const isDay = dayStart < nightStart
+    ? (hour >= dayStart && hour < nightStart)
+    : (dayStart > nightStart ? (hour >= dayStart || hour < nightStart) : true);
+  return isDay ? 0 : 1;
+}
+function nextPlaylistIndex(pl, currentIdx) {
+  const len = pl.items.length;
+  if (len < 2) return 0;
+  if (boolFlag(pl.shuffle)) {
+    const offset = 1 + Math.floor(Math.random() * (len - 1));
+    return (currentIdx + offset) % len;
+  }
+  return (currentIdx + 1) % len;
+}
+function activePlaylistItem(m) {
+  if (!hasPlaylist(m)) return null;
+  const items = m.playlist.items;
+  const idx = ((playlistIndex % items.length) + items.length) % items.length;
+  const item = items[idx];
+  if (item && typeof item === "object" && isValidKind(item.kind) && item.entry) return item;
+  return null;
+}
+function baseSpec() {
+  if (!manifest) return null;
+  const item = activePlaylistItem(manifest);
+  const kind = pickField(item, manifest, "kind");
+  const entry = pickField(item, manifest, "entry");
+  if (!isValidKind(kind) || !entry) return null;
+  const root = (item && item.entry) ? (item.root || null) : (manifest.root || null);
+  let tilt = false;
+  if (item && item.tiltParallax !== undefined) tilt = boolFlag(item.tiltParallax);
+  else if (item && item.tilt !== undefined) tilt = boolFlag(item.tilt);
+  else if (manifest.tiltParallax !== undefined) tilt = boolFlag(manifest.tiltParallax);
+  else if (manifest.tilt !== undefined) tilt = boolFlag(manifest.tilt);
+  let homeSlot = null;
+  if (item && item.homeSlot && item.homeSlot.entry && isValidKind(item.homeSlot.kind)) {
+    homeSlot = item.homeSlot;
+  } else if (manifest.homeSlot && manifest.homeSlot.entry && isValidKind(manifest.homeSlot.kind)) {
+    homeSlot = manifest.homeSlot;
+  }
+  return {
+    kind: kind,
+    entry: String(entry),
+    root: root ? String(root) : null,
+    fill: String(pickField(item, manifest, "fill") || "fill").toLowerCase(),
+    dim: clamp01(pickField(item, manifest, "dim")),
+    homeDim: pickField(item, manifest, "homeDim"),
+    homeBlur: pickField(item, manifest, "homeBlur"),
+    rate: clampRate(pickField(item, manifest, "rate")),
+    sound: boolFlag(pickField(item, manifest, "sound")),
+    interactive: boolFlag(pickField(item, manifest, "interactive")),
+    tiltParallax: tilt,
+    homeSlot: homeSlot
+  };
+}
+function slotFor(place) {
+  const base = baseSpec();
+  if (!base) return null;
+  if (place === "home" && base.homeSlot) {
+    const hs = base.homeSlot;
+    const hsDim = hs.dim !== undefined && hs.dim !== null
+      ? clamp01(hs.dim)
+      : (base.homeDim !== undefined && base.homeDim !== null ? clamp01(base.homeDim) : 0);
+    const hsBlur = hs.blur !== undefined && hs.blur !== null
+      ? clamp01(hs.blur)
+      : (base.homeBlur !== undefined && base.homeBlur !== null ? clamp01(base.homeBlur) : 0);
+    const hsTilt = hs.tiltParallax !== undefined
+      ? boolFlag(hs.tiltParallax)
+      : (hs.tilt !== undefined ? boolFlag(hs.tilt) : false);
+    return {
+      kind: hs.kind,
+      entry: String(hs.entry),
+      root: hs.root ? String(hs.root) : null,
+      fill: String(hs.fill || base.fill || "fill").toLowerCase(),
+      dim: hsDim,
+      blur: hsBlur,
+      rate: hs.rate !== undefined && hs.rate !== null ? clampRate(hs.rate) : 1,
+      sound: hs.sound !== undefined && hs.sound !== null ? boolFlag(hs.sound) : false,
+      interactive: hs.interactive !== undefined && hs.interactive !== null ? boolFlag(hs.interactive) : false,
+      tiltParallax: hsTilt
+    };
+  }
+  if (place === "home") {
+    const homeDimVal = base.homeDim !== undefined && base.homeDim !== null
+      ? clamp01(base.homeDim)
+      : base.dim;
+    const homeBlurVal = base.homeBlur !== undefined && base.homeBlur !== null
+      ? clamp01(base.homeBlur)
+      : 0;
+    return {
+      kind: base.kind,
+      entry: base.entry,
+      root: base.root,
+      fill: base.fill,
+      dim: homeDimVal,
+      blur: homeBlurVal,
+      rate: base.rate,
+      sound: base.sound,
+      interactive: base.interactive,
+      tiltParallax: base.tiltParallax
+    };
+  }
+  return {
+    kind: base.kind,
+    entry: base.entry,
+    root: base.root,
+    fill: base.fill,
+    dim: base.dim,
+    blur: 0,
+    rate: base.rate,
+    sound: base.sound,
+    interactive: base.interactive,
+    tiltParallax: base.tiltParallax
+  };
+}
+function wanted(place) {
+  if (!manifest) return false;
+  const where = String(manifest.where || "both").toLowerCase();
+  if (where !== "both" && where !== (place === "lock" ? "lock" : "home")) return false;
+  return !!slotFor(place);
+}
+function videosSharePlayer() {
+  if (!manifest) return false;
+  if (!wanted("lock") || !wanted("home")) return false;
+  const lockSpec = slotFor("lock");
+  const homeSpec = slotFor("home");
+  if (!lockSpec || !homeSpec) return false;
+  return lockSpec.kind === "video" &&
+    homeSpec.kind === "video" &&
+    lockSpec.entry === homeSpec.entry &&
+    lockSpec.sound === homeSpec.sound &&
+    Math.abs(lockSpec.rate - homeSpec.rate) < 1e-6;
+}
+
 // On iOS 26/27 the Home Screen overlay lives in the same wallpaper window that
-// shows the lock screen wallpaper, so a Home-only overlay must stay hidden
-// while the cover sheet is fully up (otherwise it would show under the clock).
+// shows the lock screen wallpaper, so a Home-only or distinct Home overlay
+// must stay hidden while the cover sheet is fully up (otherwise it would show
+// under the clock).
 //
 // The cover sheet does not leave in one step, though: it stays visible for the
 // whole swipe-up animation. Waiting for it to report "not visible" leaves the
@@ -889,14 +1152,13 @@ function syncHomeLayout() {
 // to show. Instead the overlay changes as soon as the cover sheet starts to
 // leave (see homeHidesUnderLock and watchCoverSheet()).
 //
-// A "both" video is the exception: the lock overlay is driven by the same
-// player, so it shows exactly the same frame. Keeping the Home overlay drawn
-// underneath the cover sheet costs nothing visually and means the live
+// A shared "both" video is the exception: the lock overlay is driven by the
+// same player, so it shows exactly the same frame. Keeping the Home overlay
+// drawn underneath the cover sheet costs nothing visually and means the live
 // wallpaper is already there the moment the cover sheet starts to move.
 function homeHidesUnderLock(state) {
   if (!shown.home || !manifest) return false;
-  const where = String(manifest.where || "both").toLowerCase();
-  if (String(manifest.kind) === "video" && where === "both") return false;
+  if (videosSharePlayer()) return false;
   const current = state || lockState();
   return current.locked && !current.leaving;
 }
@@ -918,12 +1180,6 @@ function webClass() {
     k = cls("WKWebView");
   }
   return k;
-}
-
-function wanted(place) {
-  const where = String((manifest && manifest.where) || "both").toLowerCase();
-  return (manifest && manifest.kind) &&
-    (where === "both" || where === (place === "lock" ? "lock" : "home"));
 }
 
 function evaluateJS(web, code) {
@@ -984,106 +1240,195 @@ function removeAt(place) {
   try { item.removeFromSuperview(); } catch (e) {}
 }
 
-function clearVisuals(purgeCache) {
+function disposeVideoInstance(p, l) {
+  if (l) {
+    try {
+      if (!l.respondsToSelector_ || l.respondsToSelector_("disableLooping")) {
+        if (typeof l.disableLooping === "function") l.disableLooping();
+      }
+    } catch (e) {}
+  }
+  if (p) {
+    try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(p); } catch (e) {}
+    try { p.pause(); } catch (e) {}
+    try {
+      if (!p.respondsToSelector_ || p.respondsToSelector_("removeAllItems")) {
+        if (typeof p.removeAllItems === "function") p.removeAllItems();
+      }
+    } catch (e) {}
+    try {
+      if (!p.respondsToSelector_ || p.respondsToSelector_("replaceCurrentItemWithPlayerItem:")) {
+        if (typeof p.replaceCurrentItemWithPlayerItem_ === "function") p.replaceCurrentItemWithPlayerItem_(null);
+      }
+    } catch (e) {}
+  }
+}
+
+function disposeAllPlayers() {
+  const pLock = players.lock, lLock = loopers.lock;
+  const pHome = players.home, lHome = loopers.home;
+  players.lock = null;
+  players.home = null;
+  loopers.lock = null;
+  loopers.home = null;
+  playerRunning.lock = false;
+  playerRunning.home = false;
+  prerollUntil.lock = 0;
+  prerollUntil.home = 0;
+  if (pLock || lLock) disposeVideoInstance(pLock, lLock);
+  if ((pHome && pHome !== pLock) || (lHome && lHome !== lLock)) {
+    disposeVideoInstance(pHome !== pLock ? pHome : null, lHome !== lLock ? lHome : null);
+  }
+}
+
+function teardownActiveViews() {
   removeAt("lock");
   removeAt("home");
   stopTilt();
-  if (looper) {
-    try {
-      if (!looper.respondsToSelector_ || looper.respondsToSelector_("disableLooping")) {
-        if (typeof looper.disableLooping === "function") looper.disableLooping();
-      }
-    } catch (e) {}
-  }
-  if (player) {
-    try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
-    try { player.pause(); } catch (e) {}
-    try {
-      if (!player.respondsToSelector_ || player.respondsToSelector_("removeAllItems")) {
-        if (typeof player.removeAllItems === "function") player.removeAllItems();
-      }
-    } catch (e) {}
-    try {
-      if (!player.respondsToSelector_ || player.respondsToSelector_("replaceCurrentItemWithPlayerItem:")) {
-        if (typeof player.replaceCurrentItemWithPlayerItem_ === "function") player.replaceCurrentItemWithPlayerItem_(null);
-      }
-    } catch (e) {}
-  }
-  player = null;
-  looper = null;
-  playerRunning = false;
-  prerollUntil = 0;
-  manifest = null;
+  disposeAllPlayers();
   resetHookState();
+}
+
+function clearVisuals(purgeCache) {
+  teardownActiveViews();
+  manifest = null;
+  playlistIndex = 0;
+  playlistChangedAt = 0;
+  wasLockedForPlaylist = false;
   restoreAudioSession();
   if (purgeCache) pruneCache([]);
 }
 
-function manifestRate() {
-  if (!manifest || manifest.rate === undefined || manifest.rate === null) return 1;
-  const r = Number(manifest.rate);
-  if (!Number.isFinite(r) || r <= 0) return 1;
-  return Math.max(0.25, Math.min(2.0, r));
+function makeBlurOverlay(frame, blurAlpha) {
+  if (!(blurAlpha > 0)) return null;
+  try {
+    const effectClass = cls("UIBlurEffect");
+    const viewClass = cls("UIVisualEffectView");
+    if (!effectClass || !viewClass) return null;
+    let effect = null;
+    // 11 = UIBlurEffectStyleSystemUltraThinMaterialDark; 2 = UIBlurEffectStyleDark fallback
+    for (const style of [11, 2]) {
+      try {
+        if (typeof effectClass.effectWithStyle_ === "function") {
+          effect = effectClass.effectWithStyle_(style);
+        } else if (typeof effectClass.call === "function") {
+          effect = effectClass.call("effectWithStyle:", style);
+        }
+        if (effect) break;
+      } catch (e) { effect = null; }
+    }
+    if (!effect) return null;
+    let blurView = null;
+    try {
+      const allocated = viewClass.alloc();
+      if (allocated && typeof allocated.initWithEffect_ === "function") {
+        blurView = allocated.initWithEffect_(effect);
+      } else if (allocated && typeof allocated.call === "function") {
+        blurView = allocated.call("initWithEffect:", effect);
+      }
+    } catch (e) { blurView = null; }
+    if (!blurView) return null;
+    blurView.setFrame_(frame);
+    setFlexibleMask(blurView);
+    blurView.setUserInteractionEnabled_(false);
+    blurView.setAlpha_(blurAlpha);
+    return blurView;
+  } catch (e) { return null; }
 }
 
-function dimForPlace(place) {
-  if (!manifest) return 0;
-  const raw = (place === "home" && manifest.homeDim !== undefined && manifest.homeDim !== null)
-    ? manifest.homeDim
-    : manifest.dim;
-  return Math.min(1, Math.max(0, Number(raw) || 0));
+function animateFadeIn(view) {
+  try {
+    const animClass = cls("CAKeyframeAnimation");
+    if (!animClass || typeof animClass.animationWithKeyPath_ !== "function") return;
+    const layer = view && typeof view.layer === "function" ? view.layer() : null;
+    if (!layer || typeof layer.addAnimation_forKey_ !== "function") return;
+    const fade = animClass.animationWithKeyPath_("opacity");
+    if (!fade) return;
+    fade.setDuration_(0.25);
+    fade.setKeyTimes_([0, 1]);
+    fade.setValues_([0, 1]);
+    layer.addAnimation_forKey_(fade, "driftFadeIn");
+  } catch (e) {}
 }
 
-function prepareVideo() {
+function createVideoPlayer(spec, label) {
   if (!cls("AVQueuePlayer") || !cls("AVPlayerLayer")) {
     say("video", "AVFoundation is not available in SpringBoard");
-    return;
+    return null;
   }
   try {
-    const path = CACHE_BASE + "/" + manifest.entry;
+    const path = CACHE_BASE + "/" + spec.entry;
     const url = cls("NSURL").fileURLWithPath_(path);
     const item = cls("AVPlayerItem").playerItemWithURL_(url);
-    player = cls("AVQueuePlayer").alloc().init();
-    playerRunning = false;
-    player.setMuted_(!manifest.sound);
-    try { player.setPreventsDisplaySleepDuringVideoPlayback_(false); } catch (e) {}
+    const p = cls("AVQueuePlayer").alloc().init();
+    p.setMuted_(!spec.sound);
+    try { p.setPreventsDisplaySleepDuringVideoPlayback_(false); } catch (e) {}
     try {
-      if (!player.respondsToSelector_ || player.respondsToSelector_("setAutomaticallyWaitsToMinimizeStalling:")) {
-        if (typeof player.setAutomaticallyWaitsToMinimizeStalling_ === "function") {
-          player.setAutomaticallyWaitsToMinimizeStalling_(false);
+      if (!p.respondsToSelector_ || p.respondsToSelector_("setAutomaticallyWaitsToMinimizeStalling:")) {
+        if (typeof p.setAutomaticallyWaitsToMinimizeStalling_ === "function") {
+          p.setAutomaticallyWaitsToMinimizeStalling_(false);
         }
       }
     } catch (e) {}
     try {
-      if (!player.respondsToSelector_ || player.respondsToSelector_("setAllowsExternalPlayback:")) {
-        if (typeof player.setAllowsExternalPlayback_ === "function") {
-          player.setAllowsExternalPlayback_(false);
+      if (!p.respondsToSelector_ || p.respondsToSelector_("setAllowsExternalPlayback:")) {
+        if (typeof p.setAllowsExternalPlayback_ === "function") {
+          p.setAllowsExternalPlayback_(false);
         }
       }
     } catch (e) {}
-    whenGone(player, "pause", 0);
+    whenGone(p, "pause", 0);
+    let l = null;
     try {
-      looper = cls("AVPlayerLooper").call("playerLooperWithPlayer:templateItem:", player, item);
+      l = cls("AVPlayerLooper").call("playerLooperWithPlayer:templateItem:", p, item);
     } catch (e) {
-      looper = null;
-      try { player.call("insertItem:afterItem:", item, null); } catch (e2) {}
+      l = null;
+      try { p.call("insertItem:afterItem:", item, null); } catch (e2) {}
       say("video", "looping is not available (" + e + ")");
     }
-    // Let a Home-only video decode its first frame while it is still hidden
-    // under the lock screen, so the Home layer has a picture the instant it is
-    // revealed (playOrPause pauses it again once this window has passed).
-    prerollUntil = Date.now() + 1200;
-    say("video", "ready " + path);
+    say("video_" + label, "ready " + path);
+    return { player: p, looper: l };
   } catch (e) {
     say("video", "failed: " + e);
-    player = null;
-    looper = null;
-    playerRunning = false;
+    return null;
   }
 }
 
-function attachVideo(host, place, frame, target) {
-  if (!player) return;
+function prepareVideos() {
+  disposeAllPlayers();
+  if (!manifest) return;
+  const nowMs = Date.now();
+  if (videosSharePlayer()) {
+    const spec = slotFor("lock");
+    const created = createVideoPlayer(spec, "shared");
+    if (created) {
+      players.lock = created.player;
+      loopers.lock = created.looper;
+      players.home = created.player;
+      loopers.home = created.looper;
+      // Let a Home-only or hidden video decode its first frame while hidden
+      // under the lock screen (playOrPause pauses it once this window passes).
+      prerollUntil.lock = nowMs + 1200;
+      prerollUntil.home = nowMs + 1200;
+    }
+    return;
+  }
+  for (const place of ["lock", "home"]) {
+    if (!wanted(place)) continue;
+    const spec = slotFor(place);
+    if (!spec || spec.kind !== "video") continue;
+    const created = createVideoPlayer(spec, place);
+    if (created) {
+      players[place] = created.player;
+      loopers[place] = created.looper;
+      prerollUntil[place] = nowMs + 1200;
+    }
+  }
+}
+
+function attachVideo(host, place, frame, target, spec) {
+  const p = players[place];
+  if (!p) return;
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
   setFlexibleMask(box);
@@ -1091,30 +1436,36 @@ function attachVideo(host, place, frame, target) {
   box.setUserInteractionEnabled_(false);
 
   const layer = cls("AVPlayerLayer").alloc().init();
-  layer.setPlayer_(player);
+  layer.setPlayer_(p);
   layer.setFrame_(frame);
-  layer.setVideoGravity_(GRAVITY[String(manifest.fill || "fill").toLowerCase()] || GRAVITY.fill);
+  layer.setVideoGravity_(GRAVITY[String(spec.fill || "fill").toLowerCase()] || GRAVITY.fill);
   box.layer().addSublayer_(layer);
 
-  const dimAlpha = dimForPlace(place);
-  if (dimAlpha > 0) {
+  if (place === "home" && spec.blur > 0) {
+    const blurView = makeBlurOverlay(frame, spec.blur);
+    if (blurView) box.addSubview_(blurView);
+  }
+
+  if (spec.dim > 0) {
     const dim = cls("UIView").alloc().init();
     dim.setFrame_(frame);
     setFlexibleMask(dim);
+    dim.setUserInteractionEnabled_(false);
     dim.setBackgroundColor_(cls("UIColor").blackColor());
-    dim.setAlpha_(dimAlpha);
+    dim.setAlpha_(spec.dim);
     box.addSubview_(dim);
   }
 
   try { box.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius()); } catch (e) {}
   box.setClipsToBounds_(true);
+  animateFadeIn(box);
   whenGone(box, "setHidden:", 1);
   insertOverlay(box, host, place, target);
   shown[place] = box;
   shownKind[place] = "video";
 }
 
-function attachWeb(host, place, frame, target) {
+function attachWeb(host, place, frame, target, spec) {
   const WK = webClass();
   if (!WK) {
     say("web", "WebKit is not available in SpringBoard");
@@ -1132,7 +1483,7 @@ function attachWeb(host, place, frame, target) {
         // WKAudiovisualMediaTypeNone (0) when Play sound is enabled;
         // WKAudiovisualMediaTypeAudio (1) when muted so silent web wallpapers
         // never autoplay unsolicited audio while still allowing muted video.
-        config.setMediaTypesRequiringUserActionForPlayback_(manifest.sound ? 0 : 1);
+        config.setMediaTypesRequiringUserActionForPlayback_(spec.sound ? 0 : 1);
       }
     }
   } catch (e) {}
@@ -1149,7 +1500,7 @@ function attachWeb(host, place, frame, target) {
   const web = WK.alloc().call("initWithFrame:configuration:", frame, config);
   setFlexibleMask(web);
   web.setTag_(TAG);
-  web.setUserInteractionEnabled_(!!manifest.interactive);
+  web.setUserInteractionEnabled_(!!spec.interactive);
   web.setOpaque_(false);
   web.setBackgroundColor_(cls("UIColor").clearColor());
   const scroll = web.scrollView();
@@ -1158,10 +1509,15 @@ function attachWeb(host, place, frame, target) {
     scroll.setBackgroundColor_(cls("UIColor").clearColor());
     scroll.setContentInsetAdjustmentBehavior_(2);
   }
+  if (place === "home" && spec.blur > 0) {
+    const blurView = makeBlurOverlay(frame, spec.blur);
+    if (blurView) web.addSubview_(blurView);
+  }
   try {
     web.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius());
     web.setClipsToBounds_(true);
   } catch (e) {}
+  animateFadeIn(web);
   whenGone(web, "setHidden:", 1);
   insertOverlay(web, host, place, target);
   shown[place] = web;
@@ -1169,9 +1525,10 @@ function attachWeb(host, place, frame, target) {
   webPaused[place] = null;
   lastTiltSent[place] = null;
 
-  const entry = CACHE_BASE + "/" + manifest.entry;
-  const rootRel = manifest.root || manifest.entry.substring(0, manifest.entry.lastIndexOf("/"));
-  const root = CACHE_BASE + "/" + rootRel;
+  const entry = CACHE_BASE + "/" + spec.entry;
+  const slash = spec.entry.lastIndexOf("/");
+  const rootRel = spec.root || (slash > 0 ? spec.entry.substring(0, slash) : "");
+  const root = rootRel ? (CACHE_BASE + "/" + rootRel) : CACHE_BASE;
   try {
     web.loadFileURL_allowingReadAccessToURL_(
       cls("NSURL").fileURLWithPath_(entry),
@@ -1194,24 +1551,22 @@ function clearOrphans(host) {
 }
 
 function attach(place) {
+  const spec = slotFor(place);
+  if (!spec) return;
   const target = place === "lock" ? lockTarget() : homeWallpaperTarget();
   const host = target ? target.host : null;
   if (!host) {
     say(place, "no " + place + " screen view found yet");
     return;
   }
-  // Remove what an earlier run (or a fallback CSCoverSheetView attachment) left.
+  // Remove what an earlier run left.
   clearOrphans(host);
-  if (place === "lock" && target.isMainPage) {
-    const cs = coverSheet();
-    if (cs && !sameView(cs, host)) clearOrphans(cs);
-  }
   const size = screenSize();
   const frame = [0, 0, size[0], size[1]];
-  if (manifest.kind === "video") attachVideo(host, place, frame, target);
-  else attachWeb(host, place, frame, target);
+  if (spec.kind === "video") attachVideo(host, place, frame, target, spec);
+  else attachWeb(host, place, frame, target, spec);
   if (place === "lock") {
-    lockHostIsMainPage = !!target.isMainPage;
+    lockHostIsMainPage = false;
   } else if (place === "home") {
     homePosterSibling = target.above || null;
     homeTargetIsPosterScene = !!target.isPosterScene;
@@ -1255,10 +1610,11 @@ function lockState() {
 }
 
 function syncWebPlayback(state) {
-  if (!manifest || manifest.kind !== "web") return;
+  if (!manifest) return;
+  if (shownKind.lock !== "web" && shownKind.home !== "web") return;
   const current = state || lockState();
   const smart = smartPauseEnabled();
-  const powerAwake = !smart || (!lowPowerMode() && screenIsOn());
+  const awakePower = powerAwake();
   const frontApp = (smart && !current.locked) ? frontAppBundle() : null;
 
   for (const place of ["lock", "home"]) {
@@ -1268,9 +1624,9 @@ function syncWebPlayback(state) {
     try { viewVisible = !web.isHidden(); } catch (e) { viewVisible = true; }
     let shouldRun = false;
     if (place === "lock") {
-      shouldRun = viewVisible && powerAwake && current.locked;
+      shouldRun = viewVisible && awakePower && current.locked;
     } else {
-      shouldRun = viewVisible && powerAwake && (!current.locked || current.leaving) && !frontApp;
+      shouldRun = viewVisible && awakePower && (!current.locked || current.leaving) && !frontApp;
     }
     const wantPaused = !shouldRun;
     if (webPaused[place] === wantPaused) continue;
@@ -1280,81 +1636,112 @@ function syncWebPlayback(state) {
   }
 }
 
-function playOrPause(state) {
-  if (!manifest) return;
-  const current = state || lockState();
-  if (manifest.kind === "web") {
-    syncWebPlayback(current);
-    return;
-  }
-  if (!player || manifest.kind !== "video") return;
-  // The player follows whichever overlay is in front. While the cover sheet is
-  // still fully up that is the lock overlay; once it starts to leave (or is
-  // gone) it is the Home overlay, which is already visible by then.
-  const lockedOverlay = current.locked && !current.leaving;
-  const front = lockedOverlay ? shown.lock : shown.home;
-  let visible = false;
-  if (front) {
-    try { visible = !front.isHidden(); } catch (e) { visible = true; }
-  }
-  // Smart pause (on by default, switchable in jinsb's tweak settings): pause
-  // while saving power (Low Power Mode or display off) or while the Home
-  // wallpaper is actually covered by another app. While the Cover Sheet is on
-  // screen (even during the unlock swipe), the Lock Screen sits above any app.
-  let awake = true;
-  if (smartPauseEnabled()) {
-    if (lowPowerMode()) awake = false;
-    if (!screenIsOn()) awake = false;
-    if (!current.locked && frontAppBundle()) awake = false;
-  }
-  let run = visible && awake;
-  if (!run && awake && Date.now() < prerollUntil) run = true;
-  if (!run) {
-    if (playerRunning) {
-      try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
-      player.pause();
-      playerRunning = false;
+function drivePlayer(place, p, spec, shouldRun) {
+  if (!p) return;
+  if (!shouldRun) {
+    if (playerRunning[place]) {
+      try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(p); } catch (e) {}
+      p.pause();
+      playerRunning[place] = false;
     }
     return;
   }
-  try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
+  try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(p); } catch (e) {}
   // A muted AVPlayer still activates SpringBoard's audio session on play;
   // make it mix first so the loop never interrupts music or a PiP video.
   mixAudioSession();
-  const rate = manifestRate();
-  if (!playerRunning || rate === 1) {
-    player.play();
+  const rate = spec ? spec.rate : 1;
+  if (!playerRunning[place] || rate === 1) {
+    p.play();
   }
   if (rate !== 1) {
     try {
-      if (!player.respondsToSelector_ || player.respondsToSelector_("setRate:")) {
-        if (typeof player.setRate_ === "function") player.setRate_(rate);
+      if (!p.respondsToSelector_ || p.respondsToSelector_("setRate:")) {
+        if (typeof p.setRate_ === "function") p.setRate_(rate);
       }
     } catch (e) {}
   }
-  playerRunning = true;
+  playerRunning[place] = true;
   // Deadman pause while running: if the display goes dark and ticks stop,
   // SpringBoard pauses the video itself after 3 seconds.
-  player.call("performSelector:withObject:afterDelay:", "pause", null, 3);
+  p.call("performSelector:withObject:afterDelay:", "pause", null, 3);
+}
+
+function playOrPause(state) {
+  if (!manifest) return;
+  const current = state || lockState();
+  syncWebPlayback(current);
+  if (!players.lock && !players.home) return;
+
+  const smart = smartPauseEnabled();
+  const awakePower = powerAwake();
+  const frontApp = (smart && !current.locked) ? frontAppBundle() : null;
+  const nowMs = Date.now();
+
+  if (videosSharePlayer() && players.lock && players.lock === players.home) {
+    // Shared player follows whichever overlay is in front. While the cover
+    // sheet is fully up that is the lock overlay; once it starts to leave (or
+    // is gone) it is the Home overlay, which is already visible by then.
+    const lockedOverlay = current.locked && !current.leaving;
+    const front = lockedOverlay ? shown.lock : shown.home;
+    let visible = false;
+    if (front) {
+      try { visible = !front.isHidden(); } catch (e) { visible = true; }
+    }
+    const awake = awakePower && !frontApp;
+    let run = visible && awake;
+    if (run) prerollUntil.lock = 0;
+    else if (awake && nowMs < prerollUntil.lock) run = true;
+    drivePlayer("lock", players.lock, slotFor("lock"), run);
+    playerRunning.home = playerRunning.lock;
+    return;
+  }
+
+  // Independent video player(s) for lock and/or home.
+  if (players.lock) {
+    let visible = false;
+    if (shown.lock) {
+      try { visible = !shown.lock.isHidden(); } catch (e) { visible = true; }
+    }
+    let run = visible && awakePower && current.locked;
+    if (run) prerollUntil.lock = 0;
+    else if (awakePower && nowMs < prerollUntil.lock) run = true;
+    drivePlayer("lock", players.lock, slotFor("lock"), run);
+  }
+  if (players.home) {
+    let visible = false;
+    if (shown.home) {
+      try { visible = !shown.home.isHidden(); } catch (e) { visible = true; }
+    }
+    const homeAwake = awakePower && !frontApp;
+    let run = visible && homeAwake && (!current.locked || current.leaving);
+    if (run) prerollUntil.home = 0;
+    else if (homeAwake && nowMs < prerollUntil.home) run = true;
+    drivePlayer("home", players.home, slotFor("home"), run);
+  }
 }
 
 // ---------------- tilt parallax (CoreMotion -> WKWebView) ----------------
+function slotTiltEnabled(place) {
+  const spec = slotFor(place);
+  return !!(spec && spec.kind === "web" && spec.tiltParallax);
+}
 function tiltEnabled() {
-  if (!manifest || manifest.kind !== "web") return false;
-  const value = manifest.tiltParallax !== undefined ? manifest.tiltParallax : manifest.tilt;
-  return value === true || value === 1 || value === "1" || value === "true";
+  return (wanted("lock") && slotTiltEnabled("lock")) ||
+    (wanted("home") && slotTiltEnabled("home"));
 }
 function clampTilt(value) {
   const number = Number(value) || 0;
   return Math.max(-1, Math.min(1, number));
 }
 function tiltTarget(state) {
-  if (!on || !tiltEnabled()) return null;
-  if (!screenIsOn() || lowPowerMode()) return null;
+  if (!on || !manifest) return null;
+  if (!screenIsOn() || lowPowerMode() || thermalThrottled() || lowBatteryPaused()) return null;
   const current = state || lockState();
   if (!current.locked && frontAppBundle()) return null;
   const lockedOverlay = current.locked && !current.leaving;
   const place = lockedOverlay ? "lock" : "home";
+  if (!slotTiltEnabled(place)) return null;
   const web = shownKind[place] === "web" ? shown[place] : null;
   if (!web) return null;
   try { if (web.isHidden()) return null; } catch (e) {}
@@ -1529,7 +1916,75 @@ function update() {
   }
 }
 
+// ---------------- playlist rotation ----------------
+function switchPlaylistItem(newIndex, state) {
+  if (!manifest || !hasPlaylist(manifest)) return;
+  playlistIndex = newIndex;
+  playlistChangedAt = Date.now();
+  teardownActiveViews();
+  prepareVideos();
+  if (!players.lock && !players.home) restoreAudioSession();
+  update();
+  const current = state || lockState();
+  syncHomeVisibility(current);
+  playOrPause(current);
+  syncTilt(current);
+  const item = activePlaylistItem(manifest);
+  say("playlist", "switched to #" + newIndex + " " + String((item && (item.title || item.entry)) || ""));
+}
+
+function syncPlaylist(state) {
+  if (!manifest || !hasPlaylist(manifest)) return false;
+  const pl = manifest.playlist;
+  const mode = playlistMode(pl);
+  const current = state || lockState();
+
+  if (mode === "dayNight") {
+    const desired = dayNightIndex(pl);
+    if (desired !== playlistIndex && desired < pl.items.length) {
+      switchPlaylistItem(desired, current);
+      return true;
+    }
+    return false;
+  }
+
+  if (mode === "interval") {
+    const intervalMs = playlistIntervalMs(pl);
+    if (Date.now() - playlistChangedAt >= intervalMs) {
+      const next = nextPlaylistIndex(pl, playlistIndex);
+      if (next !== playlistIndex) {
+        switchPlaylistItem(next, current);
+        return true;
+      }
+      playlistChangedAt = Date.now();
+    }
+    return false;
+  }
+
+  if (mode === "unlock") {
+    if (current.locked) {
+      wasLockedForPlaylist = true;
+      return false;
+    }
+    if (wasLockedForPlaylist && !current.locked) {
+      wasLockedForPlaylist = false;
+      const next = nextPlaylistIndex(pl, playlistIndex);
+      if (next !== playlistIndex) {
+        switchPlaylistItem(next, current);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return false;
+}
+
 // ---------------- loading a manifest ----------------
+function isSafeRelPath(p) {
+  return typeof p === "string" && p.length > 0 && p[0] !== "/" && p.indexOf("..") < 0;
+}
+
 function loadManifest(raw) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch (e) {
@@ -1537,25 +1992,80 @@ function loadManifest(raw) {
     return false;
   }
   clearVisuals(false);
-  if (!parsed || (parsed.kind !== "video" && parsed.kind !== "web") || !parsed.entry) {
+  const hasTopSlot = !!(parsed && isValidKind(parsed.kind) && parsed.entry);
+  const hasValidPlaylist = !!(hasPlaylist(parsed) &&
+    parsed.playlist.items.some(it => it && typeof it === "object" && isValidKind(it.kind) && it.entry));
+  if (!parsed || (!hasTopSlot && !hasValidPlaylist)) {
     say("manifest", "Drift has no active wallpaper");
     return false;
   }
-  const files = Array.isArray(parsed.files) && parsed.files.length ? parsed.files : [parsed.entry];
-  const base = container + "/" + ACTIVE_REL;
-  for (const file of files) {
-    if (!file || file[0] === "/" || file.indexOf("..") >= 0) {
-      say("manifest", "invalid file path: " + file);
+
+  const toStage = [];
+  const seenStage = {};
+  const keepFiles = [];
+  function addStageFile(p) {
+    if (!isSafeRelPath(p)) {
+      say("manifest", "invalid file path: " + p);
       return false;
     }
+    if (!seenStage[p]) {
+      seenStage[p] = true;
+      toStage.push(p);
+      keepFiles.push(p);
+    }
+    return true;
+  }
+  function addKeepRoot(p) {
+    if (p === undefined || p === null || p === "") return true;
+    if (!isSafeRelPath(p)) {
+      say("manifest", "invalid file path: " + p);
+      return false;
+    }
+    keepFiles.push(p);
+    return true;
+  }
+  function collectSlotFiles(slot) {
+    if (!slot || typeof slot !== "object") return true;
+    if (slot.entry && !addStageFile(slot.entry)) return false;
+    if (!addKeepRoot(slot.root)) return false;
+    if (Array.isArray(slot.files)) {
+      for (const f of slot.files) {
+        if (!addStageFile(f)) return false;
+      }
+    }
+    return true;
+  }
+
+  if (Array.isArray(parsed.files)) {
+    for (const f of parsed.files) {
+      if (!addStageFile(f)) return false;
+    }
+  }
+  if (parsed.entry && !addStageFile(parsed.entry)) return false;
+  if (!addKeepRoot(parsed.root)) return false;
+  if (parsed.homeSlot && typeof parsed.homeSlot === "object") {
+    if (!collectSlotFiles(parsed.homeSlot)) return false;
+  }
+  if (parsed.playlist && Array.isArray(parsed.playlist.items)) {
+    for (const item of parsed.playlist.items) {
+      if (!collectSlotFiles(item)) return false;
+      if (item && item.homeSlot && typeof item.homeSlot === "object") {
+        if (!collectSlotFiles(item.homeSlot)) return false;
+      }
+    }
+  }
+  if (!toStage.length) {
+    say("manifest", "Drift has no active wallpaper");
+    return false;
+  }
+
+  const base = container + "/" + ACTIVE_REL;
+  for (const file of toStage) {
     if (!stageFile(base + "/" + file, CACHE_BASE + "/" + file)) {
       say("manifest", "could not stage " + file);
       return false;
     }
   }
-  const keepFiles = files.slice();
-  if (parsed.entry) keepFiles.push(parsed.entry);
-  if (parsed.root) keepFiles.push(parsed.root);
   if (parsed.clips && typeof parsed.clips === "object") {
     if (typeof parsed.clips.unlock === "string") keepFiles.push(parsed.clips.unlock);
     if (typeof parsed.clips.lock === "string") keepFiles.push(parsed.clips.lock);
@@ -1563,9 +2073,25 @@ function loadManifest(raw) {
   pruneCache(keepFiles);
 
   manifest = parsed;
-  manifest._files = files;
-  if (parsed.kind === "video") prepareVideo();
-  say("apply", String(parsed.title || "wallpaper") + " (" + parsed.kind + ")");
+  manifest._files = toStage;
+  playlistChangedAt = Date.now();
+  wasLockedForPlaylist = !!lockState().locked;
+  if (hasPlaylist(manifest)) {
+    playlistIndex = playlistMode(manifest.playlist) === "dayNight"
+      ? dayNightIndex(manifest.playlist)
+      : 0;
+  } else {
+    playlistIndex = 0;
+  }
+
+  prepareVideos();
+  if (!players.lock && !players.home) restoreAudioSession();
+  const lockSpec = slotFor("lock");
+  const homeSpec = slotFor("home");
+  const kindSummary = lockSpec && homeSpec && lockSpec.kind !== homeSpec.kind
+    ? (lockSpec.kind + "+" + homeSpec.kind)
+    : String((lockSpec && lockSpec.kind) || (homeSpec && homeSpec.kind) || parsed.kind);
+  say("apply", String(parsed.title || "wallpaper") + " (" + kindSummary + ")");
   update();
   return true;
 }
@@ -1583,9 +2109,15 @@ function coverSheetChanged(force) {
   if (!on || !manifest) return;
   const state = lockState();
   const front = !state.locked ? (frontAppBundle() || "") : "";
-  const key = (state.locked ? "1" : "0") + "|" + (state.leaving ? "1" : "0") + "|" + front;
+  const key = (state.locked ? "1" : "0") + "|" + (state.leaving ? "1" : "0") + "|" + front + "|" + playlistIndex;
   if (!force && key === lastHookStateKey) return;
   lastHookStateKey = key;
+  let rotated = false;
+  try { rotated = !!syncPlaylist(state); } catch (e) {}
+  if (rotated) {
+    lastHookStateKey = (state.locked ? "1" : "0") + "|" + (state.leaving ? "1" : "0") + "|" + front + "|" + playlistIndex;
+    return;
+  }
   try { syncHomeVisibility(state); } catch (e) {}
   try { playOrPause(state); } catch (e) {}
   try { syncTilt(state); } catch (e) {}
@@ -1633,9 +2165,10 @@ watchCoverSheet();
 
 function watchEnvironment() {
   // Hook the front-display change and safe Reachability observers only.
-  // Low Power Mode and backlight state are polled cleanly on the 1 s tick
-  // (never hooking SBBacklightController, SBLowPowerModeAlwaysOnPolicy, or
-  // SBFLockScreenDateViewController, which caused a respring on LPM toggle).
+  // Low Power Mode, backlight, thermal state and battery level are polled
+  // cleanly on the 1 s tick (never hooking SBBacklightController,
+  // SBLowPowerModeAlwaysOnPolicy, SBFLockScreenDateViewController, or any
+  // thermal/battery SpringBoard callbacks).
   try {
     hook("SpringBoard", "frontDisplayDidChange:", function (self, orig, display) {
       const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
@@ -1728,17 +2261,19 @@ function tick() {
       }
     }
 
-    update();
     const state = lockState();
-    syncHomeVisibility(state);
-    playOrPause(state);
-    syncTilt(state);
+    if (!syncPlaylist(state)) {
+      update();
+      syncHomeVisibility(state);
+      playOrPause(state);
+      syncTilt(state);
+    }
   } catch (e) {
     say("tick", "failed: " + e);
   }
 }
 
-log("DriftLive 1.1.1: start on", device.model, "iOS", device.system);
+log("DriftLive 1.2.0: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
