@@ -1,7 +1,7 @@
 {
   "id":"io.github.justaiden9.bloom",
   "name":"Bloom",
-  "version":"2.1.1",
+  "version":"2.1.2",
   "author":"Aiden",
   "section":"Notifications",
   "description":"Translucent bubbles, unfolding petals or a halo of light appear around the camera with each notification.",

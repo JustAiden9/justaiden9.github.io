@@ -56,7 +56,7 @@ assert.equal(settings.style,"Bloom");
 for (const style of ["Bloom","Blossom","Halo"]) {
   for (const camera of ["Island","Notch","Flat"]) {
     const parts=env.cameraArt(390,camera,style,2);
-    assert.equal(parts.length,{Bloom:20,Blossom:12,Halo:4}[style]);
+    assert.equal(parts.length,{Bloom:24,Blossom:14,Halo:4}[style]);
     for(const part of parts) {
       assert.ok(part.times.every((t,i,a)=>!i || t>a[i-1]));
       assert.equal(part.times.at(-1),1);
@@ -71,6 +71,12 @@ for (const style of ["Bloom","Blossom","Halo"]) {
           for (let i=1; i<segment.length; i+=2) assert.ok(part.y + segment[i] >= 34);
         assert.ok((part.tracks["position.y"] || []).every(v => v >= 34));
       }
+    }
+    if (style === "Bloom") {
+      const xs=parts.flatMap(p=>p.tracks["position.x"]||[]);
+      const ys=parts.flatMap(p=>p.tracks["position.y"]||[]);
+      assert.ok(Math.max(...xs)-Math.min(...xs) > 390*.65);
+      assert.ok(Math.max(...ys) > 842*.35);
     }
     Object.assign(settings,{style,camera,preview:!settings.preview});
     change(); timers.shift()(); assert.equal(hidden,false);
