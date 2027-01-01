@@ -1,0 +1,77 @@
+{
+  "id": "io.github.justaiden9.snowfall",
+  "name": "Snowfall",
+  "version": "1.0.0",
+  "author": "Aiden",
+  "section": "Lock Screen",
+  "description": "Snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
+  "prefs": [
+    {
+      "key": "where",
+      "title": "Show Snow On",
+      "kind": "choice",
+      "options": ["Both", "Lock Screen", "Home Screen"],
+      "default": "Both"
+    },
+    {
+      "key": "flake",
+      "title": "Snowflake",
+      "kind": "choice",
+      "options": ["Snowflake", "Soft Dot", "Star"],
+      "default": "Snowflake"
+    },
+    {
+      "key": "colour",
+      "title": "Colour",
+      "kind": "choice",
+      "options": ["White", "Ice", "Pink", "Gold"],
+      "default": "White"
+    },
+    {
+      "key": "rate",
+      "title": "Snowflakes per second",
+      "kind": "slider",
+      "min": 4,
+      "max": 60,
+      "step": 1,
+      "default": 20
+    },
+    {
+      "key": "speed",
+      "title": "Speed (%)",
+      "kind": "slider",
+      "min": 25,
+      "max": 250,
+      "step": 5,
+      "default": 100
+    },
+    {
+      "key": "wind",
+      "title": "Wind (negative = left)",
+      "kind": "slider",
+      "min": -100,
+      "max": 100,
+      "step": 5,
+      "default": 0
+    },
+    {
+      "key": "size",
+      "title": "Flake size (%)",
+      "kind": "slider",
+      "min": 25,
+      "max": 200,
+      "step": 5,
+      "default": 100
+    },
+    {
+      "key": "front",
+      "title": "Home Screen: In front of icons",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "kind": "note",
+      "title": "Snow redraws as soon as a setting changes. Turn off In front of icons to put Home Screen snow behind your icons. Keep jinsb injected in the background."
+    }
+  ]
+}

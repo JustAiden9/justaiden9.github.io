@@ -1,6 +1,6 @@
 {
  "name": "Aiden • Tweaks",
- "description": "Notification lighting for jinsb and live wallpapers for Drift: video loops, interactive pages, scenes, smart pause, gyro tilt and wake/lock clips.",
+ "description": "Notification lighting, live wallpapers and snowfall for jinsb: Bloom, Drift, Drift Clips and Snowfall.",
  "packages": [
   {
    "id": "io.github.justaiden9.bloom",
@@ -34,6 +34,17 @@
    "file": "packages/io.github.justaiden9.drift-1.0.8.json",
    "sha256": "963d8d815bd83715d239195a349f99c75dace9c15c22788da05fd38f0971b3ff",
    "icon": "icons/io.github.justaiden9.drift.png"
+  },
+  {
+   "id": "io.github.justaiden9.snowfall",
+   "name": "Snowfall",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
+   "section": "Lock Screen",
+   "file": "packages/io.github.justaiden9.snowfall-1.0.0.json",
+   "sha256": "aeeeeeaecb07abc1189433e79fa830a360ee68a99d93b47a4b440af8ff31b7b8",
+   "icon": "icons/io.github.justaiden9.snowfall.png"
   }
  ],
  "icon": "icon.png"

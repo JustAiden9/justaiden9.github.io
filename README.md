@@ -7,6 +7,7 @@
 | <img src="icons/io.github.justaiden9.bloom.png" width="40" alt=""> **Bloom** | Lights up the camera cutout for notifications. [Preview the animations](https://justaiden9.github.io/bloom.html) |
 | <img src="icons/io.github.justaiden9.drift.png" width="40" alt=""> **Drift** | Plays live wallpapers on the Lock Screen and Home Screen. |
 | <img src="icons/io.github.justaiden9.driftclips.png" width="40" alt=""> **Drift Clips** | Plays lock and unlock videos. Requires Drift. |
+| <img src="icons/io.github.justaiden9.snowfall.png" width="40" alt=""> **Snowfall** | Snow falls on the Lock Screen and Home Screen, with adjustable speed, wind and flake size. |
 
 ## Drift
 
@@ -18,6 +19,16 @@ DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift.
 4. Interactive HTML pages can be given touch input in Drift's Apply sheet. Leave it off for clocks and animations. Pick an **Unlock clip** and/or **Lock clip** under **Wake and lock clips** to play one-shot videos when unlocking and locking (Drift Clips required).
 
 `source/tweaks/DriftLive/tweak.js` and `source/tweaks/DriftClips/tweak.js` are the tweaks. They were tested with a mocked jinsb bridge and the Drift payload generator; real SpringBoard delivery still needs a device test.
+
+## Snowfall
+
+Snowfall (`io.github.justaiden9.snowfall`) adds a `CAEmitterLayer` of snowflakes to the Lock Screen (`CSMainPageView`) and Home Screen (`SBRootFolderView`). Settings in jinsb: **Show Snow On** (Both, Lock Screen or Home Screen), **Snowflake** (Snowflake, Soft Dot or Star), **Colour** (White, Ice, Pink or Gold), **Snowflakes per second**, **Speed (%)**, **Wind (negative = left)**, **Flake size (%)** and **Home Screen: In front of icons**. Changes rebuild the emitter right away, and turning the tweak off removes the snow layers.
+
+1. Add https://justaiden9.github.io/ in jinsb → Sources.
+2. Install **Snowfall**, enable it, then tap **Inject** on the Log tab. Keep jinsb in the background.
+3. Adjust speed, wind, flake size and the other settings in jinsb; snow updates as soon as a setting changes.
+
+`source/tweaks/Snowfall/tweak.js` is the tweak. Its snowflake pictures are embedded as base64 PNGs so it ships as one JavaScript file. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
 ## Bloom for jinsb · 2.1.2 beta
 
@@ -53,5 +64,6 @@ Use the [jinsb source template](https://github.com/34306/jinsb/tree/7da18b576742
 
     python3 ../jinsb/tools/make_source.py source -o .
     node test.cjs
+    node test-snowfall.cjs
 
 Bump the version in source/tweaks/Bloom/package.json before publishing changes. The site and native renderer share cameraArt() and lightPaths().
