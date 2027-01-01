@@ -920,11 +920,11 @@ function watchCoverSheet() {
 watchCoverSheet();
 
 function watchEnvironment() {
-  function changed(self, orig) {
-    const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
-    try { coverSheetChanged(); } catch (e) {}
-    return result;
-  }
+  // Only hook the front-display change here (the same hook other jinsb
+  // tweaks use). Low Power Mode and the backlight state are checked on the
+  // 1 s tick instead of hooking SpringBoard's power/backlight callbacks:
+  // those extra hooks run in the middle of SpringBoard's own Low Power Mode
+  // handling and caused a respring when Low Power Mode was switched on.
   try {
     hook("SpringBoard", "frontDisplayDidChange:", function (self, orig, display) {
       const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
@@ -933,17 +933,6 @@ function watchEnvironment() {
       return result;
     });
   } catch (e) {}
-  const hooks = [
-    ["SBBacklightController", ["backlight:didCompleteUpdateToState:forEvent:", "_undimFromSource:"]],
-    ["SBFLockScreenDateViewController", ["_lowPowerModeDidChange:"]],
-    ["SBLowPowerModeAlwaysOnPolicy", ["_noteLowPowerModeChanged:"]],
-    ["SBLockScreenManager", ["_lockStateChanged", "lockScreenViewControllerDidPresent", "lockScreenViewControllerDidDismiss"]]
-  ];
-  for (const [clsName, selectors] of hooks) {
-    for (const sel of selectors) {
-      try { hook(clsName, sel, changed); } catch (e) {}
-    }
-  }
 }
 watchEnvironment();
 
@@ -984,7 +973,7 @@ function tick() {
   }
 }
 
-log("DriftLive 1.0.6: start on", device.model, "iOS", device.system);
+log("DriftLive 1.0.7: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 every(1 / 30, tiltTick);

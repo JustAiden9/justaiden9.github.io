@@ -27,12 +27,12 @@
   {
    "id": "io.github.justaiden9.drift",
    "name": "Drift",
-   "version": "1.0.6",
+   "version": "1.0.7",
    "author": "Aiden",
    "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes with gyro tilt on the Lock Screen and Home Screen.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.drift-1.0.6.json",
-   "sha256": "110eb017c9919c242231a633ca4d9c791dc446ebd76617dd7ea47b886f9814e0",
+   "file": "packages/io.github.justaiden9.drift-1.0.7.json",
+   "sha256": "41ed5a2065f916a334381a6118b40c47eeaa4293d39844d7499c91c51061f7cf",
    "icon": "icons/io.github.justaiden9.drift.png"
   }
  ],
