@@ -584,51 +584,26 @@ function isLockBackdrop(v) {
   return n.indexOf("wallpaper") >= 0 || n.indexOf("poster") >= 0 || n.indexOf("background") >= 0;
 }
 
-// Prefer CSMainPageView so the Lock Screen overlay lives inside the horizontal
-// Lock Screen page and slides left WITH the clock/camera button when swiping
-// to Camera. Fall back to CSCoverSheetView when CSMainPageView is unavailable
-// or not yet full-screen.
+// Keep the Lock Screen overlay at index 0 of CSCoverSheetView so it always
+// stays strictly behind the clock, date, widgets, notifications, and quick
+// actions (on iOS 26/27 CSMainPageView sits ABOVE the Lock Screen clock!).
 function lockTarget() {
   const cs = coverSheet();
-  let page = null;
-  if (cs) {
-    const inside = findDescendantByClass(cs, "CSMainPageView");
-    if (inside && coversScreen(inside)) {
-      let csWin = null, inWin = null;
-      try { csWin = cs.window(); } catch (e) {}
-      try { inWin = inside.window(); } catch (e) {}
-      if (!csWin || inWin) page = inside;
-    }
-  }
-  if (!page) {
-    let list = [];
-    try { list = views("CSMainPageView") || []; } catch (e) { list = []; }
-    for (let i = 0; i < list.length; i++) {
-      const candidate = list[i];
-      let win = null;
-      try { win = candidate.window(); } catch (e) {}
-      if (win && coversScreen(candidate)) { page = candidate; break; }
-    }
-  }
-  if (page) {
-    let above = null;
-    let kids = [];
-    try { kids = page.subviews() || []; } catch (e) { kids = []; }
+  if (!cs) return null;
+  try {
+    const kids = cs.subviews() || [];
+    const names = [];
     for (let i = 0; i < kids.length; i++) {
-      const s = kids[i];
       let tag = 0;
-      try { tag = typeof s.tag === "function" ? Number(s.tag()) || 0 : Number(s._tag) || 0; } catch (e) {}
+      try { tag = typeof kids[i].tag === "function" ? Number(kids[i].tag()) || 0 : Number(kids[i]._tag) || 0; } catch (e) {}
       if (tag === TAG || tag === CLIPS_TAG) continue;
-      if (isLockBackdrop(s) && coversScreen(s)) {
-        above = s;
-      } else {
-        break;
-      }
+      let cname = "?";
+      try { cname = String(kids[i].class()); } catch (e) {}
+      names.push(i + ":" + cname);
     }
-    return { host: page, above: above, isMainPage: true };
-  }
-  if (cs) return { host: cs, isMainPage: false };
-  return null;
+    if (names.length) say("lockTree", "CSCoverSheetView subviews: " + names.join(", "));
+  } catch (e) {}
+  return { host: cs, isMainPage: false };
 }
 
 // Finds the view whose next responder is a controller of this class name.
@@ -1763,7 +1738,7 @@ function tick() {
   }
 }
 
-log("DriftLive 1.1.0: start on", device.model, "iOS", device.system);
+log("DriftLive 1.1.1: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
