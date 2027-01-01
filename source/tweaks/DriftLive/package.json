@@ -1,14 +1,20 @@
 {
   "id": "io.github.justaiden9.drift",
   "name": "Drift",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "Aiden",
   "section": "Lock Screen",
-  "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes on the Lock Screen and Home Screen.",
+  "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes with gyro tilt on the Lock Screen and Home Screen.",
   "prefs": [
     {
+      "key": "smartPause",
+      "title": "Smart Pause",
+      "kind": "switch",
+      "default": true
+    },
+    {
       "kind": "note",
-      "title": "Open Drift, choose a wallpaper and tap Apply. Drift writes the selection; this tweak picks it up within a second. Placement, fit, darken, sound and touch are in Drift's Apply sheet. Keep jinsb injected in the background."
+      "title": "Smart Pause stops the video loop while the display is off, Low Power Mode is on or an app covers the Home Screen, and resumes when the wallpaper is visible again. Open Drift, choose a wallpaper and tap Apply. Drift writes the selection; this tweak picks it up within a second. Placement, fit, darken, sound, touch and tilt parallax are in Drift's Apply sheet. Wake and lock transition clips need the separate Drift Clips tweak. Keep jinsb injected in the background."
     }
   ]
 }

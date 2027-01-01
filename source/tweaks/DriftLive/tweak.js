@@ -41,7 +41,11 @@ let retryAt = 0;
 let nextScan = 0;
 let player = null, looper = null;
 let prerollUntil = 0;
+let frontBundle = null;
+let tiltMotion = null, tiltMode = "", tiltRunning = false, tiltRetryAt = 0;
+let tiltX = 0, tiltY = 0;
 const shown = { lock: null, home: null };
+const shownKind = { lock: null, home: null };
 const said = {};
 
 function say(key, msg) {
@@ -49,6 +53,60 @@ function say(key, msg) {
     said[key] = msg;
     log("DriftLive:", msg);
   }
+}
+
+function prefValue(key, fallback) {
+  try {
+    if (typeof pref === "function") {
+      const value = pref(key);
+      if (value !== undefined && value !== null) return value;
+    }
+  } catch (e) {}
+  return fallback;
+}
+function smartPauseEnabled() {
+  const value = prefValue("smartPause", true);
+  return !(value === false || value === 0 || value === "0" || value === "false" || value === "");
+}
+function lowPowerMode() {
+  try {
+    const clsInfo = cls("NSProcessInfo");
+    if (!clsInfo) return false;
+    const info = clsInfo.processInfo();
+    if (!info) return false;
+    if (info.respondsToSelector_ && !info.respondsToSelector_("isLowPowerModeEnabled")) return false;
+    return !!info.isLowPowerModeEnabled();
+  } catch (e) { return false; }
+}
+function screenIsOn() {
+  try {
+    const controllerClass = cls("SBBacklightController");
+    if (!controllerClass) return true;
+    let controller = null;
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance"]) {
+      try {
+        const known = typeof controllerClass.respondsToSelector_ === "function";
+        if (!known || controllerClass.respondsToSelector_(name)) {
+          controller = controllerClass[name]();
+          if (controller) break;
+        }
+      } catch (e) {}
+    }
+    if (!controller) return true;
+    if (controller.respondsToSelector_ && !controller.respondsToSelector_("screenIsOn")) return true;
+    return !!controller.screenIsOn();
+  } catch (e) { return true; }
+}
+function noteFrontDisplay(display) {
+  try {
+    if (!display) { frontBundle = null; return; }
+    if (display.respondsToSelector_ && !display.respondsToSelector_("bundleIdentifier")) {
+      frontBundle = null;
+      return;
+    }
+    const id = display.bundleIdentifier ? display.bundleIdentifier() : null;
+    frontBundle = id ? String(id) : null;
+  } catch (e) { frontBundle = null; }
 }
 
 // ---------------- local helpers (jinsb app process) ----------------
@@ -415,6 +473,7 @@ function wanted(place) {
 function removeAt(place) {
   const item = shown[place];
   shown[place] = null;
+  shownKind[place] = null;
   if (!item) return;
   try { item.removeFromSuperview(); } catch (e) {}
 }
@@ -422,6 +481,7 @@ function removeAt(place) {
 function clearVisuals() {
   removeAt("lock");
   removeAt("home");
+  stopTilt();
   if (player) { try { player.pause(); } catch (e) {} }
   player = null;
   looper = null;
@@ -485,6 +545,7 @@ function attachVideo(host, place, frame, target) {
   whenGone(box, "setHidden:", 1);
   insertOverlay(box, host, place, target);
   shown[place] = box;
+  shownKind[place] = "video";
 }
 
 function attachWeb(host, place, frame, target) {
@@ -512,6 +573,7 @@ function attachWeb(host, place, frame, target) {
   whenGone(web, "setHidden:", 1);
   insertOverlay(web, host, place, target);
   shown[place] = web;
+  shownKind[place] = "web";
 
   const entry = CACHE_BASE + "/" + manifest.entry;
   const rootRel = manifest.root || manifest.entry.substring(0, manifest.entry.lastIndexOf("/"));
@@ -617,17 +679,144 @@ function playOrPause(state) {
   // The player follows whichever overlay is in front. While the cover sheet is
   // still fully up that is the lock overlay; once it starts to leave (or is
   // gone) it is the Home overlay, which is already visible by then.
-  const front = current.locked && !current.leaving ? shown.lock : shown.home;
+  const lockedOverlay = current.locked && !current.leaving;
+  const front = lockedOverlay ? shown.lock : shown.home;
   let visible = false;
   if (front) {
     try { visible = !front.isHidden(); } catch (e) { visible = true; }
   }
-  const run = visible || Date.now() < prerollUntil;
+  // Smart pause (on by default, switchable in jinsb's tweak settings): pause
+  // while saving power (Low Power Mode or display off) or while the Home
+  // wallpaper is actually covered by another app. The lock overlay stays
+  // visible above any app, so locking resumes playback immediately.
+  let awake = true;
+  if (smartPauseEnabled()) {
+    if (lowPowerMode()) awake = false;
+    if (!screenIsOn()) awake = false;
+    if (!lockedOverlay && frontBundle) awake = false;
+  }
+  let run = visible && awake;
+  if (!run && awake && Date.now() < prerollUntil) run = true;
   cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player);
   if (!run) { player.pause(); return; }
   player.play();
   // When the display goes dark SpringBoard pauses the video itself.
   player.call("performSelector:withObject:afterDelay:", "pause", null, 3);
+}
+
+// ---------------- tilt parallax (CoreMotion -> WKWebView) ----------------
+function tiltEnabled() {
+  if (!manifest || manifest.kind !== "web") return false;
+  const value = manifest.tiltParallax !== undefined ? manifest.tiltParallax : manifest.tilt;
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+function clampTilt(value) {
+  const number = Number(value) || 0;
+  return Math.max(-1, Math.min(1, number));
+}
+function webViews() {
+  const result = [];
+  for (const place of ["lock", "home"]) {
+    if (shownKind[place] === "web" && shown[place]) result.push(shown[place]);
+  }
+  return result;
+}
+function startTiltMotion() {
+  try {
+    if (!tiltMotion) {
+      const managerClass = cls("CMMotionManager");
+      if (!managerClass) return false;
+      tiltMotion = managerClass.alloc().init();
+    }
+    if (!tiltMotion) return false;
+  } catch (e) { tiltMotion = null; return false; }
+  try {
+    if (tiltMotion.isDeviceMotionAvailable()) {
+      try { tiltMotion.setDeviceMotionUpdateInterval_(1 / 30); } catch (e) {}
+      tiltMotion.startDeviceMotionUpdates();
+      tiltMode = "device";
+      return true;
+    }
+  } catch (e) {}
+  try {
+    if (tiltMotion.isAccelerometerAvailable()) {
+      try { tiltMotion.setAccelerometerUpdateInterval_(1 / 30); } catch (e) {}
+      tiltMotion.startAccelerometerUpdates();
+      tiltMode = "accel";
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function stopTilt() {
+  if (!tiltRunning && !tiltMode) return;
+  try {
+    if (tiltMotion) {
+      if (tiltMode === "device") tiltMotion.stopDeviceMotionUpdates();
+      else if (tiltMode === "accel") tiltMotion.stopAccelerometerUpdates();
+    }
+  } catch (e) {}
+  tiltRunning = false;
+  tiltMode = "";
+  tiltX = 0;
+  tiltY = 0;
+  tiltRetryAt = 0;
+}
+function readTilt() {
+  if (!tiltMotion) return null;
+  if (tiltMode === "device") {
+    let data = null, attitude = null;
+    try { data = tiltMotion.deviceMotion(); } catch (e) { data = null; }
+    if (!data) { try { data = tiltMotion.deviceMotionData(); } catch (e) { data = null; } }
+    if (!data) return null;
+    try { attitude = data.attitude(); } catch (e) { attitude = null; }
+    if (!attitude) return null;
+    let roll = 0, pitch = 0;
+    try { roll = Number(attitude.roll()) || 0; } catch (e) {}
+    try { pitch = Number(attitude.pitch()) || 0; } catch (e) {}
+    // About ±32 degrees reaches the edge of the parallax travel.
+    return [clampTilt(roll / 0.55), clampTilt(pitch / 0.55)];
+  }
+  if (tiltMode === "accel") {
+    let data = null, acceleration = null;
+    try { data = tiltMotion.accelerometerData(); } catch (e) { data = null; }
+    if (!data) return null;
+    try { acceleration = data.acceleration(); } catch (e) { acceleration = null; }
+    if (!acceleration) return null;
+    return [clampTilt((Number(acceleration[0]) || 0) / 0.65),
+            clampTilt((Number(acceleration[2]) || 0) / 0.65)];
+  }
+  return null;
+}
+function evaluateTilt(web, x, y) {
+  const code = "window.driftTilt&&window.driftTilt(" + x + "," + y + ")";
+  try {
+    if (typeof web.evaluateJavaScript_completionHandler_ === "function") {
+      web.evaluateJavaScript_completionHandler_(code, null);
+      return;
+    }
+  } catch (e) {}
+  try { web.call("evaluateJavaScript:completionHandler:", code, null); return; } catch (e) {}
+  try { if (typeof web.evaluateJavaScript_ === "function") web.evaluateJavaScript_(code); } catch (e) {}
+}
+function tiltTick() {
+  if (!on || !tiltEnabled()) { stopTilt(); return; }
+  const views = webViews();
+  if (!views.length) { stopTilt(); return; }
+  if (!tiltRunning) {
+    if (Date.now() < tiltRetryAt) return;
+    if (!startTiltMotion()) { tiltRetryAt = Date.now() + 5000; return; }
+    tiltRunning = true;
+  }
+  const raw = readTilt();
+  if (!raw) return;
+  tiltX += (raw[0] - tiltX) * 0.25;
+  tiltY += (raw[1] - tiltY) * 0.25;
+  if (Math.abs(tiltX) < 0.0005) tiltX = 0;
+  if (Math.abs(tiltY) < 0.0005) tiltY = 0;
+  const x = Math.round(clampTilt(tiltX) * 10000) / 10000;
+  const y = Math.round(clampTilt(tiltY) * 10000) / 10000;
+  for (const web of views) evaluateTilt(web, x, y);
 }
 
 function update() {
@@ -730,6 +919,40 @@ function watchCoverSheet() {
 }
 watchCoverSheet();
 
+function watchEnvironment() {
+  function changed(self, orig) {
+    const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
+    try { coverSheetChanged(); } catch (e) {}
+    return result;
+  }
+  try {
+    hook("SpringBoard", "frontDisplayDidChange:", function (self, orig, display) {
+      const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
+      noteFrontDisplay(display);
+      try { coverSheetChanged(); } catch (e) {}
+      return result;
+    });
+  } catch (e) {}
+  const hooks = [
+    ["SBBacklightController", ["backlight:didCompleteUpdateToState:forEvent:", "_undimFromSource:"]],
+    ["SBFLockScreenDateViewController", ["_lowPowerModeDidChange:"]],
+    ["SBLowPowerModeAlwaysOnPolicy", ["_noteLowPowerModeChanged:"]],
+    ["SBLockScreenManager", ["_lockStateChanged", "lockScreenViewControllerDidPresent", "lockScreenViewControllerDidDismiss"]]
+  ];
+  for (const [clsName, selectors] of hooks) {
+    for (const sel of selectors) {
+      try { hook(clsName, sel, changed); } catch (e) {}
+    }
+  }
+}
+watchEnvironment();
+
+if (typeof onPrefs === "function") {
+  onPrefs(() => {
+    try { playOrPause(); } catch (e) {}
+  });
+}
+
 function tick() {
   if (!on) return;
   try {
@@ -761,9 +984,10 @@ function tick() {
   }
 }
 
-log("DriftLive 1.0.5: start on", device.model, "iOS", device.system);
+log("DriftLive 1.0.6: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
+every(1 / 30, tiltTick);
 onSwitch(state => {
   on = !!state;
   if (on) { container = null; currentRaw = ""; coverSheetRef = null; coverSheetMethods = null; tick(); }

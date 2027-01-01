@@ -1,6 +1,6 @@
 {
  "name": "Aiden • Tweaks",
- "description": "Notification lighting for jinsb and live wallpapers for Drift.",
+ "description": "Notification lighting for jinsb and live wallpapers for Drift: video loops, interactive pages, scenes, smart pause, gyro tilt and wake/lock clips.",
  "packages": [
   {
    "id": "io.github.justaiden9.bloom",
@@ -14,14 +14,25 @@
    "icon": "icons/io.github.justaiden9.bloom.png"
   },
   {
+   "id": "io.github.justaiden9.driftclips",
+   "name": "Drift Clips",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "Optional one-shot wake and lock transition videos for Drift wallpapers, played over the Drift live loop when unlocking and locking.",
+   "section": "Lock Screen",
+   "file": "packages/io.github.justaiden9.driftclips-1.0.0.json",
+   "sha256": "e11cb54447f2b960205c526280d6537bb2c6fdf4c19d38a5b5c94e2eaec8d108",
+   "icon": "icons/io.github.justaiden9.driftclips.png"
+  },
+  {
    "id": "io.github.justaiden9.drift",
    "name": "Drift",
-   "version": "1.0.5",
+   "version": "1.0.6",
    "author": "Aiden",
-   "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes on the Lock Screen and Home Screen.",
+   "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes with gyro tilt on the Lock Screen and Home Screen.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.drift-1.0.5.json",
-   "sha256": "058cfbc578565b117fa3d9bcb66b8205ab0b7dd5480be37b1c7d3e5c11ca16ab",
+   "file": "packages/io.github.justaiden9.drift-1.0.6.json",
+   "sha256": "110eb017c9919c242231a633ca4d9c791dc446ebd76617dd7ea47b886f9814e0",
    "icon": "icons/io.github.justaiden9.drift.png"
   }
  ],
