@@ -40,6 +40,7 @@ let currentRaw = "";
 let retryAt = 0;
 let nextScan = 0;
 let player = null, looper = null;
+let prerollUntil = 0;
 const shown = { lock: null, home: null };
 const said = {};
 
@@ -367,13 +368,31 @@ function insertOverlay(box, host, place, target) {
 }
 
 // On iOS 26/27 the Home Screen overlay lives in the same wallpaper window that
-// shows the lock screen wallpaper, so it must stay hidden while the cover
-// sheet is up (otherwise a "Home screen only" wallpaper would show on the lock
-// screen too, under the clock).
-function syncHomeVisibility() {
+// shows the lock screen wallpaper, so a Home-only overlay must stay hidden
+// while the cover sheet is fully up (otherwise it would show under the clock).
+//
+// The cover sheet does not leave in one step, though: it stays visible for the
+// whole swipe-up animation. Waiting for it to report "not visible" leaves the
+// stock poster on screen in the meantime, which is the flash this tweak used
+// to show. Instead the overlay changes as soon as the cover sheet starts to
+// leave (see homeHidesUnderLock and watchCoverSheet()).
+//
+// A "both" video is the exception: the lock overlay is driven by the same
+// player, so it shows exactly the same frame. Keeping the Home overlay drawn
+// underneath the cover sheet costs nothing visually and means the live
+// wallpaper is already there the moment the cover sheet starts to move.
+function homeHidesUnderLock(state) {
+  if (!shown.home || !manifest) return false;
+  const where = String(manifest.where || "both").toLowerCase();
+  if (String(manifest.kind) === "video" && where === "both") return false;
+  const current = state || lockState();
+  return current.locked && !current.leaving;
+}
+
+function syncHomeVisibility(state) {
   const box = shown.home;
   if (!box) return;
-  const hide = lockShowing();
+  const hide = homeHidesUnderLock(state);
   try { if (!!box.isHidden() !== hide) box.setHidden_(hide); } catch (e) {}
 }
 function webClass() {
@@ -406,6 +425,7 @@ function clearVisuals() {
   if (player) { try { player.pause(); } catch (e) {} }
   player = null;
   looper = null;
+  prerollUntil = 0;
   manifest = null;
 }
 
@@ -429,6 +449,10 @@ function prepareVideo() {
       try { player.call("insertItem:afterItem:", item, null); } catch (e2) {}
       say("video", "looping is not available (" + e + ")");
     }
+    // Let a Home-only video decode its first frame while it is still hidden
+    // under the lock screen, so the Home layer has a picture the instant it is
+    // revealed (playOrPause pauses it again once this window has passed).
+    prerollUntil = Date.now() + 1200;
     say("video", "ready " + path);
   } catch (e) {
     say("video", "failed: " + e);
@@ -520,25 +544,85 @@ function attach(place) {
   const frame = [0, 0, size[0], size[1]];
   if (manifest.kind === "video") attachVideo(host, place, frame, target);
   else attachWeb(host, place, frame, target);
-  if (place === "home" && lockShowing()) {
-    try { shown.home.setHidden_(true); } catch (e) {}
+  if (place === "home") syncHomeVisibility();
+}
+
+let coverSheetRef = null;
+let coverSheetMethods = null;
+
+function coverSheetManager() {
+  if (coverSheetRef) return coverSheetRef;
+  try {
+    const managerClass = cls("SBCoverSheetPresentationManager");
+    if (!managerClass) return null;
+    // iOS 27 has sharedInstanceForMainDisplay; older systems have sharedInstance.
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance", "sharedInstanceForMainDisplayIfExists", "sharedInstanceIfExists"]) {
+      try {
+        if (managerClass.respondsToSelector_(name)) {
+          const manager = managerClass[name]();
+          if (manager) { coverSheetRef = manager; return manager; }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+// Which state questions this system's manager understands, asked once.
+function coverSheetInfo(manager) {
+  if (coverSheetMethods) return coverSheetMethods;
+  const found = {};
+  for (const name of ["isVisible", "isVisibleAndNotDisappearing", "isDismissGestureActive", "dismissingCoverSheet", "preparingToDismissCoverSheet"]) {
+    try { found[name] = !!manager.respondsToSelector_(name); } catch (e) { found[name] = false; }
+  }
+  coverSheetMethods = found;
+  return found;
+}
+
+// Where the cover sheet is right now.
+//   locked   the cover sheet is still on screen. It keeps reporting isVisible
+//            for the whole dismissal, including the swipe-up animation.
+//   leaving  it has started to leave (under the user's finger, or in an
+//            animated unlock), or it is in the middle of doing so.
+// The 1 s tick is the fallback; watchCoverSheet() calls this at the instant
+// SpringBoard starts or finishes a presentation/dismissal.
+function lockState() {
+  const manager = coverSheetManager();
+  if (manager) {
+    const has = coverSheetInfo(manager);
+    let visible = null;
+    if (has.isVisible) {
+      try { visible = !!manager.isVisible(); } catch (e) { visible = null; }
+    }
+    if (visible !== null) {
+      if (!visible) return { locked: false, leaving: false };
+      let leaving = false;
+      try { if (has.isDismissGestureActive && manager.isDismissGestureActive()) leaving = true; } catch (e) {}
+      try { if (!leaving && has.dismissingCoverSheet && manager.dismissingCoverSheet()) leaving = true; } catch (e) {}
+      try { if (!leaving && has.preparingToDismissCoverSheet && manager.preparingToDismissCoverSheet()) leaving = true; } catch (e) {}
+      try { if (!leaving && has.isVisibleAndNotDisappearing && !manager.isVisibleAndNotDisappearing()) leaving = true; } catch (e) {}
+      return { locked: true, leaving: leaving };
+    }
+  }
+  try {
+    return { locked: !!cls("SBLockScreenManager").sharedInstance().isUILocked(), leaving: false };
+  } catch (e) {
+    return { locked: true, leaving: false };
   }
 }
 
-function lockShowing() {
-  try {
-    const manager = cls("SBCoverSheetPresentationManager");
-    if (manager && manager.respondsToSelector_("sharedInstance")) {
-      const m = manager.sharedInstance();
-      if (m && m.respondsToSelector_("isVisible")) return !!m.isVisible();
-    }
-  } catch (e) {}
-  try { return !!cls("SBLockScreenManager").sharedInstance().isUILocked(); } catch (e) { return true; }
-}
-function playOrPause() {
+function playOrPause(state) {
   if (!player || !manifest || manifest.kind !== "video") return;
-  const lock = lockShowing();
-  const run = !!(lock ? shown.lock : shown.home);
+  const current = state || lockState();
+  // The player follows whichever overlay is in front. While the cover sheet is
+  // still fully up that is the lock overlay; once it starts to leave (or is
+  // gone) it is the Home overlay, which is already visible by then.
+  const front = current.locked && !current.leaving ? shown.lock : shown.home;
+  let visible = false;
+  if (front) {
+    try { visible = !front.isHidden(); } catch (e) { visible = true; }
+  }
+  const run = visible || Date.now() < prerollUntil;
   cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player);
   if (!run) { player.pause(); return; }
   player.play();
@@ -593,6 +677,59 @@ function loadManifest(raw) {
   return true;
 }
 
+// ---------------- lock -> home hand-off ----------------
+// SBCoverSheetPresentationManager runs these around the cover sheet's
+// dismissal and presentation (names taken from the iOS 27 runtime; the older
+// iOS names simply do not exist and are skipped by hook()). Each hook runs
+// the original first so the state it reads is already up to date.
+//
+// Only methods whose arguments are objects, booleans or numbers are hooked:
+// jinsb's bridge cannot pass a block argument back to the original method
+// (such as the completion block of setCoverSheetPresented:animated:...).
+function coverSheetChanged() {
+  const state = lockState();
+  try { syncHomeVisibility(state); } catch (e) {}
+  try { playOrPause(state); } catch (e) {}
+}
+
+function watchCoverSheet() {
+  const manager = "SBCoverSheetPresentationManager";
+  const events = [
+    // Swipe up / dismissal beginning.
+    "coverSheetSlidingViewControllerUserDismissGestureBegan:",
+    "coverSheetSlidingViewController:dismissGestureChangedWithProgress:",
+    "coverSheetSlidingViewController:prepareForDismissalTransitionForReversingTransition:forUserGesture:",
+    "coverSheetSlidingViewController:committingToEndPresented:",
+    "coverSheetSlidingViewController:isTransitioning:",
+    "_prepareForDismissalTransition",
+    "setPreparingToDismissCoverSheet:",
+    "setDismissingCoverSheet:",
+    // Dismissal ending (the tick below still catches anything missed here).
+    "coverSheetSlidingViewControllerDidEndTransition:toPresented:",
+    "coverSheetSlidingViewControllerCleanupDismissalTransition:",
+    "_cleanupDismissalTransition",
+    // Locking again / cover sheet coming back.
+    "coverSheetSlidingViewControllerUserPresentGestureBegan:",
+    "coverSheetSlidingViewController:prepareForPresentationTransitionForUserGesture:",
+    "_prepareForPresentationTransitionForUserGesture:",
+    "coverSheetSlidingViewControllerCleanupPresentationTransition:",
+    "_cleanupPresentationTransition"
+  ];
+  function changed(self, orig) {
+    const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
+    coverSheetChanged();
+    return result;
+  }
+  for (const sel of events) {
+    try { hook(manager, sel, changed); } catch (e) {}
+  }
+  // Lifecycle fallback for systems whose presentation manager methods differ.
+  for (const sel of ["viewWillAppear:", "viewWillDisappear:"]) {
+    try { hook("CSCoverSheetViewController", sel, changed); } catch (e) {}
+  }
+}
+watchCoverSheet();
+
 function tick() {
   if (!on) return;
   try {
@@ -616,18 +753,19 @@ function tick() {
       else { currentRaw = ""; retryAt = Date.now() + 1500; }
     }
     update();
-    syncHomeVisibility();
-    playOrPause();
+    const state = lockState();
+    syncHomeVisibility(state);
+    playOrPause(state);
   } catch (e) {
     say("tick", "failed: " + e);
   }
 }
 
-log("DriftLive 1.0: start on", device.model, "iOS", device.system);
+log("DriftLive 1.1: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
   on = !!state;
-  if (on) { container = null; currentRaw = ""; tick(); }
-  else { clearVisuals(); currentRaw = ""; }
+  if (on) { container = null; currentRaw = ""; coverSheetRef = null; coverSheetMethods = null; tick(); }
+  else { clearVisuals(); currentRaw = ""; coverSheetRef = null; coverSheetMethods = null; }
 });
