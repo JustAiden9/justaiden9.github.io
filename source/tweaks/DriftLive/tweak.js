@@ -761,7 +761,7 @@ function tick() {
   }
 }
 
-log("DriftLive 1.1: start on", device.model, "iOS", device.system);
+log("DriftLive 1.0.5: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {

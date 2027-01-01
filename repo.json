@@ -21,7 +21,7 @@
    "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes on the Lock Screen and Home Screen.",
    "section": "Lock Screen",
    "file": "packages/io.github.justaiden9.drift-1.0.5.json",
-   "sha256": "864c09ed0eeec8804fe106185895b0b8fb09a270ed01bf1d41ccda4fb5a76e95",
+   "sha256": "058cfbc578565b117fa3d9bcb66b8205ab0b7dd5480be37b1c7d3e5c11ca16ab",
    "icon": "icons/io.github.justaiden9.drift.png"
   }
  ],
