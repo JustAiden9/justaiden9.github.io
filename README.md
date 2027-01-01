@@ -1,6 +1,12 @@
 # Aiden's tweaks for jinsb
 
-This source currently contains **Bloom** (notification lighting), **Drift** (live wallpapers selected in the Drift app) and **Drift Clips** (optional wake / lock transition videos for Drift).
+[Browse all tweaks](https://justaiden9.github.io/) or add `https://justaiden9.github.io/` in **jinsb → Sources**. Install a tweak, enable it in **Tweaks**, restart jinsb and tap **Inject** on the Log tab.
+
+| Tweak | What it does |
+| --- | --- |
+| <img src="icons/io.github.justaiden9.bloom.png" width="40" alt=""> **Bloom** | Lights up the camera cutout for notifications. [Preview the animations](https://justaiden9.github.io/bloom.html) |
+| <img src="icons/io.github.justaiden9.drift.png" width="40" alt=""> **Drift** | Plays live wallpapers on the Lock Screen and Home Screen. |
+| <img src="icons/io.github.justaiden9.driftclips.png" width="40" alt=""> **Drift Clips** | Plays lock and unlock videos. Requires Drift. |
 
 ## Drift
 
@@ -17,11 +23,11 @@ DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift.
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 
-## Camera animations
+### Camera animations
 
 Bloom sends two clusters of translucent discs out from under the camera. Blossom opens three fans of petals with drifting points of light. Halo sweeps the camera outline and top corners. The effects are original interpretations based on the [Havoc gallery](https://havoc.app/package/bloom) and [iDownloadBlog’s coverage](https://www.idownloadblog.com/2024/04/13/bloom/). Timing is approximate. The web preview illustrates different color choices. On the phone your selected color applies to every effect.
 
-## Install
+### Install
 
 Already on 2.0? Refresh Sources, update Bloom, restart jinsb and inject again. Existing animation preferences may persist. Choose **Bloom** in Animation. If automatic placement looks off, select Notch or Island under Camera shape.
 
@@ -31,9 +37,15 @@ Already on 2.0? Refresh Sources, update Bloom, restart jinsb and inject again. E
 3. Flip **Flip to test animation** either way. Choose Bloom, Blossom, Halo, Trace, Pulse or Echo and adjust color, time and passes. Line width applies to stroked shapes.
 4. Test a new banner while unlocked and a new alert while locked. Check the jinsb log for the banner and list registration flags. Enable **Log animation triggers** to see which event ran. No message text is read.
 
-## Verification and limits
+### Verification and limits
 
 Tested animation paths and Core Animation layers in an iPhone 14 simulator on iOS 27.2 with simulated notification callbacks. Real SpringBoard delivery through jinsb remains unverified. The two notification methods are private and can change. Notification list insertions can include quiet alerts. The optional locked backdrop is temporary and does not control screen wake or Focus. Colors are presets or a custom hex value.
+
+## Website and icons
+
+The catalog loads `repo.json` over HTTP. Run `python3 -m http.server 8000` here and open <http://localhost:8000/> to preview it. New packages use their manifest descriptions unless you add custom notes in `index.html`.
+
+Edit `source/mark.svg` or a tweak’s `icon.svg`, then run `sh render-icons.sh` with Node and librsvg installed to refresh the source and published PNGs.
 
 ## Build
 

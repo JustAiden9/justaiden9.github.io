@@ -1,107 +1,159 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bloom for jinsb · Aiden</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aiden’s Tweaks for jinsb</title>
+<meta name="description" content="Browse Aiden’s iOS tweaks and copy the repository URL to add them in jinsb.">
 <link rel="icon" href="icon.png">
 <style>
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 73% 45%,#102531,transparent 47%),#06090e;color:#f2faff;font:16px/1.55 system-ui,sans-serif;min-height:100svh;display:grid;align-items:center}
-main{width:min(940px,90%);margin:48px auto;display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:6%}
-small{color:#89edff;font-weight:600;letter-spacing:.13em;text-transform:uppercase}
-h1{font-size:clamp(76px,10vw,128px);line-height:1;letter-spacing:-.08em;margin:12px 0 20px}
-p{font-size:21px;line-height:1.45;max-width:370px;margin:0 0 28px;color:#b7c9da}
-button{cursor:pointer;color:inherit;font:inherit;background:none;border:none;border-radius:30px;padding:9px 17px}
-select{font:inherit;background:#14202c;color:white;border:1px solid #33404a;border-radius:12px;padding:4px}label{color:#a2b0c0;font-size:14px}nav{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #33404a;border-radius:36px;padding:4px;width:fit-content;margin:0 auto 20px}
-[aria-pressed=true]{background:#253845;color:#a3f5ff}
-#copy{color:#06212b;background:#90efff;font-weight:650;padding:13px 24px}
-a{color:#a2c5d7;text-underline-offset:4px}
-aside{font-size:14px;color:#a2b0c0;margin:18px 0}
-figure{margin:0;text-align:center}svg{display:block;margin:0 auto 24px;width:min(270px,100%,max(165px,calc(46svh - 100px)));border-radius:12%/5.5%;box-shadow:0 0 0 2px #465261,0 0 0 6px #151c24,0 24px 70px #0009;background:#020409}
-#beam{filter:drop-shadow(0 0 6px #63EAFF)}footer{font-size:14px}
-@media(min-width:721px) and (max-height:840px){main{margin:18px auto}h1{font-size:90px}p{font-size:19px;margin-bottom:15px}}
-@media(max-width:720px){main{display:flex;flex-direction:column;margin:32px auto;gap:34px;text-align:center}p{font-size:18px;margin:0 auto 18px}svg{width:clamp(136px,calc(46svh - 105px),184px)}aside{max-width:345px}button{font-size:15px;padding:9px 8px}}
+:root {
+  color-scheme:light dark;
+  --bg:#f6f7fa; --panel:white; --ink:#171921; --muted:#596171;
+  --rule:#e4e6ed; --accent:#245be0; --hover:#fafbfe;
+}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#101115;--panel:#1c1e24;--ink:#fafaff;--muted:#b5bac9;--rule:#31343d;--accent:#8eb5ff;--hover:#232630}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:736px;padding:clamp(36px,9vh,100px) 20px 40px;margin:auto}
+header,.source,summary,footer,.title,button,a{display:flex;align-items:center}
+header{gap:18px;margin-bottom:28px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,5vw,40px);letter-spacing:-.055em;line-height:1.16}
+p,footer,.version{color:var(--muted)}
+header p{margin-top:4px}
+a{color:var(--accent);gap:5px;text-decoration:none;font-weight:550;width:fit-content}
+a:hover{text-decoration:underline}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.source,#packages{background:var(--panel);border:1px solid var(--rule);border-radius:20px;box-shadow:0 2px 5px #16183004;overflow:hidden}
+.source{padding:10px 10px 10px 20px;gap:10px}
+#url{user-select:all;-webkit-user-select:all;font-weight:500;letter-spacing:-.02em;overflow-wrap:anywhere}
+button{margin-left:auto;gap:7px;justify-content:center;background:#245be0;color:white;border:0;border-radius:12px;font:600 15px system-ui;min-height:44px;min-width:144px;cursor:pointer}
+button:hover{background:#184cc7}
+h2{margin:36px 0 12px 4px;font-size:21px;letter-spacing:-.035em}
+details+details{border-top:1px solid var(--rule)}
+summary{cursor:pointer;list-style:none;gap:20px;padding:24px}
+summary::-webkit-details-marker{display:none}
+summary:hover{background:var(--hover)}
+summary:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
+summary img{width:72px;height:72px}
+.title{gap:10px;font-size:21px;font-weight:650;letter-spacing:-.03em}
+.version{font-size:13px;font-weight:500;letter-spacing:0;font-variant-numeric:tabular-nums}
+.desc{display:block;margin-top:3px;color:var(--muted);font-size:15px}
+summary svg{margin-left:auto;flex:none;color:var(--muted)}
+[open] summary svg{transform:rotate(90deg)}
+.info{padding:0 48px 24px 116px;font-size:15px}
+.info a{margin-top:10px}
+footer{justify-content:space-between;margin:22px 4px;font-size:14px}
+footer a{color:inherit}
+#packages>p{padding:24px}
+@media(max-width:560px){
+  main{padding-inline:16px}
+  header{gap:12px;margin-bottom:22px}
+  header img,summary img{width:54px;height:54px}
+  header p,.desc{font-size:14px}
+  .title{font-size:18px}
+  summary{padding:19px 14px;gap:12px}
+  .info{padding:0 20px 20px}
+  .source{padding:7px 7px 7px 13px;gap:6px;font-size:14px}
+  button{min-width:82px;font-size:14px}
+  button svg,.extra{display:none}
+  h2{margin-top:28px;font-size:19px}
+}
 </style>
 <main>
-<section>
-<small>jinsb &nbsp; / &nbsp; 2.1.0 beta</small>
-<h1>Bloom</h1>
-<p>Bubbles of light spill from the camera with every notification. Try unfolding petals or a glowing halo, too.</p>
-<button id="copy">Copy source URL</button>
-<aside><a id="url" href="repo.json">https://justaiden9.github.io/</a><br><br>
-Updating from 2.0? Tap <b>UPDATE</b> and choose <b>Bloom</b> in Animation.<br>New install? Remove Bloom 1.0 first. Add or refresh this URL in <b>Sources</b>, then tap <b>GET</b> on Bloom by Aiden. Enable it, restart jinsb and tap <b>Inject</b>. Flip the test switch to preview.</aside>
-<footer><a href="https://github.com/JustAiden9/justaiden9.github.io">Code &amp; testing notes</a> &nbsp; · &nbsp; <a href="https://github.com/34306/jinsb">Get jinsb</a></footer>
-</section>
-<figure>
-<svg viewBox="0 0 390 844" role="img" aria-label="Simulated notification on an iPhone">
-<defs><radialGradient id="glow"><stop stop-color="#16415b"/><stop offset="1" stop-color="#020409"/></radialGradient></defs>
-<ellipse cx="195" cy="290" rx="280" ry="380" fill="url(#glow)" opacity=".53"/>
-
-<g fill="#d2edf8" text-anchor="middle"><text x="195" y="137" font-size="20">Thursday, April 9</text><text x="191" y="230" font-weight="600" font-size="108" letter-spacing="-7">9:41</text></g>
-<rect x="25" y="580" width="340" height="85" rx="26" fill="#2e3947" opacity=".78"/>
-<image href="icon.png" x="42" y="600" width="45" height="45"/>
-<g fill="white"><text x="100" y="617" font-size="17" font-weight="600">Bloom</text><text x="100" y="639">Test notification</text><text x="308" y="617" opacity=".7" font-size="13">now</text></g>
-<rect x="130" y="826" width="130" height="5" rx="3" fill="#fff"/>
-<g id="beam" stroke="#63EAFF" fill="none" stroke-linecap="round"></g>
-<path id="cutout" fill="#000"/></svg>
-<nav aria-label="Preview animation"><button>Bloom</button><button>Blossom</button><button>Halo</button><button>Trace</button><button>Pulse</button><button>Echo</button></nav><label>Preview on <select id="camera"><option>Notch</option><option>Island</option></select></label>
-</figure>
+  <header>
+    <img src="icon.png" width="72" height="72" alt="">
+    <div><h1>Aiden’s Tweaks</h1><p>Add this source in jinsb → Sources</p></div>
+  </header>
+  <div class="source">
+    <span id="url">https://justaiden9.github.io/</span>
+    <button id="copy" type="button" aria-live="polite">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></svg>
+      <span>Copy<span class="extra"> source</span></span>
+    </button>
+  </div>
+  <h2>All tweaks</h2>
+  <section id="packages" aria-live="polite"><p>Loading tweaks… <a href="repo.json">View package list</a></p></section>
+  <template>
+    <details>
+      <summary>
+        <img alt="">
+        <span>
+          <span class="title"><span class="name"></span><span class="version"></span></span>
+          <span class="desc"></span>
+        </span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </summary>
+      <div class="info"><p></p></div>
+    </details>
+  </template>
+  <footer>
+    <a href="https://github.com/34306/jinsb">Get jinsb ↗</a>
+    <a href="https://github.com/JustAiden9/justaiden9.github.io">View on GitHub ↗</a>
+  </footer>
 </main>
-<script src="source/tweaks/Bloom/tweak.js?v=2.1.0"></script>
 <script>
-const copy=document.querySelector('#copy'),beam=document.querySelector('#beam');
-copy.onclick=async()=>{
- try{await navigator.clipboard.writeText(document.querySelector('#url').textContent);copy.textContent='Copied ✓'}
- catch{copy.textContent='Copy the URL below'}
- setTimeout(()=>copy.textContent='Copy source URL',2000);
+const copy = document.querySelector('#copy');
+const label = copy.querySelector('span');
+const original = label.cloneNode(true);
+let reset;
+copy.onclick = async () => {
+  const url = document.querySelector('#url');
+  try {
+    await navigator.clipboard.writeText(url.textContent);
+    label.textContent = 'Copied!';
+  } catch {
+    getSelection().selectAllChildren(url);
+    label.textContent = 'Select & copy';
+  }
+  clearTimeout(reset);
+  reset = setTimeout(() => label.replaceChildren(...original.cloneNode(true).childNodes), 2200);
 };
-const modes=[...document.querySelectorAll('nav button')];
-function preview(mode,automatic){
- modes.forEach(b=>b.setAttribute('aria-pressed',b===mode));
- beam.replaceChildren();
- const style=mode.textContent,format=document.querySelector('#camera').value;
- const art=cameraArt(390,format,style,2);
- const island=format==='Island';
- document.querySelector('#cutout').setAttribute('d',island?
-   'M150 11h90a18 18 0 0 1 0 36h-90a18 18 0 0 1 0-36Z':
-   'M111 0 Q115 0 116 10 Q118 33 134 33 H256 Q272 33 274 10 Q275 0 279 0 Z');
- const reduced=automatic&&matchMedia('(prefers-reduced-motion: reduce)').matches;
- const color=style==='Blossom'?0xb4a5ff:style==='Halo'?0xffcf45:0xff8366;
- const rgb=level=>'rgb('+pigment(color,level).map(c=>Math.round(c*255)).join(',')+')';
- const pathData=pts=>pts.map((v,i)=>(!i?'M':v.length===2?'L':'C')+v.join(' ')).join(' ');
- function element(tag,attrs){
-   const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
-   for(const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
-   beam.append(el);
-   return el;
- }
- function run(el,frames){
-   if(reduced){const {offset,...css}=frames[3];Object.assign(el.style,css);return}
-   el.animate(frames,{duration:2400,iterations:automatic?2:1,fill:'forwards'});
- }
- beam.style.filter=art.length?'none':'drop-shadow(0 0 6px #63EAFF)';
- for(const p of art){
-   const c=rgb(p.shade), tracks=p.tracks;
-   const el=p.r?element('circle',{r:p.r,fill:c,stroke:'none'}):
-     element('path',{d:pathData(p.path),pathLength:1,stroke:c,'stroke-width':p.width,fill:c,'fill-opacity':p.fill});
-   if(!p.r)el.style.filter='drop-shadow(0 0 3px '+c+')';
-   run(el,p.times.map((offset,i)=>{
-     const v=(key,fallback)=>tracks[key]?.[i]??fallback;
-     const x=v('position.x',p.x),y=v('position.y',p.y);
-     const start=v('strokeStart',0),end=v('strokeEnd',1);
-     return {offset,opacity:tracks.opacity[i],transform:'translate('+x+'px,'+y+'px) rotate('+v('transform.rotation.z',0)+'rad) scale('+v('transform.scale',1)+')',
-       strokeDasharray:(end-start)+' 1',strokeDashoffset:String(-start)};
-   }));
- }
- if(!art.length)for(const p of lightPaths(390,844,47,!island,style,3)){
-  const line=element('path',{d:pathData(p.path),'stroke-width':p.width,pathLength:1});
-  run(line,p.times.map((offset,i)=>{
-    const start=p.start?.[i]??0,end=p.end?.[i]??1;
-    return {offset,opacity:p.opacity[i]*p.strength,strokeDasharray:(end-start)+' 1',strokeDashoffset:String(-start)};
-  }));
- }
+
+const notes = {
+  'io.github.justaiden9.bloom': {
+    short: 'Light up the camera cutout when a notification arrives.',
+    setup: 'Disable Bloom 1.0 before installing. Choose an animation and color in Bloom settings, then flip the test switch to see it.',
+    preview: 'bloom.html'
+  },
+  'io.github.justaiden9.drift': {
+    short: 'Set live wallpapers on your Lock Screen and Home Screen.',
+    setup: 'In the Drift app, pick a video, interactive page or layered scene and tap Apply. Turn on tilt for scenes that move with your phone.'
+  },
+  'io.github.justaiden9.driftclips': {
+    short: 'Play a short video when you lock or unlock your phone.',
+    setup: 'Requires Drift. Enable both tweaks, then choose an unlock clip, a lock clip or both in the Drift app’s Apply sheet.'
+  }
+};
+
+function row(pkg) {
+  const item = document.querySelector('template').content.cloneNode(true);
+  const note = notes[pkg.id];
+  item.querySelector('img').src = pkg.icon || 'icon.png';
+  item.querySelector('.name').textContent = pkg.name;
+  item.querySelector('.version').textContent = 'v' + pkg.version;
+  item.querySelector('.desc').textContent = note?.short || pkg.description;
+  item.querySelector('p').textContent = note?.setup || pkg.section;
+  if (note?.preview) {
+    const link = document.createElement('a');
+    link.href = note.preview;
+    link.textContent = 'Preview animations →';
+    item.querySelector('.info').append(link);
+  }
+  return item;
 }
-document.querySelector('#camera').onchange=()=>preview(modes.find(b=>b.getAttribute('aria-pressed')==='true'),false);
-modes.forEach(b=>b.onclick=()=>preview(b,false));
-preview(modes[0],true);
+
+const list = document.querySelector('#packages');
+fetch('repo.json', {cache:'no-cache'})
+  .then(response => response.json())
+  .then(({packages}) => {
+    packages.sort((a,b) => a.name.localeCompare(b.name));
+    list.replaceChildren(...packages.map(row));
+  })
+  .catch(() => {
+    list.querySelector('p').firstChild.textContent = 'Couldn’t load tweaks. ';
+  });
 </script>
 </html>
