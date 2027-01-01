@@ -12,10 +12,12 @@
 // the app must stay injected in the background.
 
 const TAG = 934527;
+const CLIPS_TAG = 934528;
 const APP_ID = "dev.aiden.Drift";
 const ACTIVE_REL = "Library/Application Support/Drift/Active";
 const MANIFEST_REL = ACTIVE_REL + "/manifest.json";
 const CACHE_BASE = "/var/mobile/Media/jinsb_drift";
+const TILT_INTERVAL = 1 / 20;
 // Older systems kept the home screen wallpaper in a PBUIWallpaperView / SBFWallpaperView.
 // iOS 26/27 replaced that with a PosterBoard scene (PBUIPosterSceneLayerHostView in
 // _SBWallpaperSecureWindow); see posterSceneTarget() below. The SBF/SB names are kept
@@ -33,19 +35,30 @@ const GRAVITY = {
   stretch: "AVLayerVideoGravityResize"
 };
 
-let on = true, turns = 0;
+let on = true;
 let container = null;
 let manifest = null;
 let currentRaw = "";
+let manifestStamp = "";
 let retryAt = 0;
 let nextScan = 0;
+let asleep = false;
 let player = null, looper = null;
+let playerRunning = false;
 let prerollUntil = 0;
 let frontBundle = null;
 let tiltMotion = null, tiltMode = "", tiltRunning = false, tiltRetryAt = 0;
 let tiltX = 0, tiltY = 0;
+let tiltToken = 0, tiltLoopActive = false, tiltTimerStop = null;
+let homePosterSibling = null;
+let homeTargetIsPosterScene = false;
+let homeAppliedY = 0;
+let lockHostIsMainPage = false;
+let lastHookStateKey = "";
 const shown = { lock: null, home: null };
 const shownKind = { lock: null, home: null };
+const webPaused = { lock: null, home: null };
+const lastTiltSent = { lock: null, home: null };
 const said = {};
 
 function say(key, msg) {
@@ -97,6 +110,45 @@ function screenIsOn() {
     return !!controller.screenIsOn();
   } catch (e) { return true; }
 }
+
+let sbAppRef = null;
+let sbHasFrontMost = null;
+
+function queryFrontMostApp() {
+  try {
+    if (sbHasFrontMost === false) return null;
+    if (!sbAppRef) {
+      const sbClass = cls("SpringBoard");
+      if (!sbClass) return null;
+      const known = typeof sbClass.respondsToSelector_ === "function";
+      if (known && !sbClass.respondsToSelector_("sharedApplication")) {
+        sbHasFrontMost = false;
+        return null;
+      }
+      if (typeof sbClass.sharedApplication !== "function") {
+        sbHasFrontMost = false;
+        return null;
+      }
+      sbAppRef = sbClass.sharedApplication();
+      if (!sbAppRef) return null;
+    }
+    if (sbHasFrontMost === null) {
+      const known = typeof sbAppRef.respondsToSelector_ === "function";
+      sbHasFrontMost = known
+        ? !!sbAppRef.respondsToSelector_("_accessibilityFrontMostApplication")
+        : typeof sbAppRef._accessibilityFrontMostApplication === "function";
+      if (!sbHasFrontMost) return null;
+    }
+    const app = sbAppRef._accessibilityFrontMostApplication();
+    if (!app) return null;
+    if (app.respondsToSelector_ && !app.respondsToSelector_("bundleIdentifier")) return null;
+    const id = app.bundleIdentifier ? app.bundleIdentifier() : null;
+    if (!id) return null;
+    const str = String(id);
+    return str && str !== "com.apple.springboard" ? str : null;
+  } catch (e) { return null; }
+}
+
 function noteFrontDisplay(display) {
   try {
     if (!display) { frontBundle = null; return; }
@@ -105,8 +157,14 @@ function noteFrontDisplay(display) {
       return;
     }
     const id = display.bundleIdentifier ? display.bundleIdentifier() : null;
-    frontBundle = id ? String(id) : null;
+    const str = id ? String(id) : null;
+    frontBundle = str && str !== "com.apple.springboard" ? str : null;
   } catch (e) { frontBundle = null; }
+}
+
+function frontAppBundle() {
+  if (frontBundle) return frontBundle;
+  return queryFrontMostApp();
 }
 
 // ---------------- local helpers (jinsb app process) ----------------
@@ -130,6 +188,28 @@ function sizeOf(path) {
     return a ? Number(a.NSFileSize) || 0 : 0;
   } catch (e) { return 0; }
 }
+// Returns "" when the file is missing, "<mtime>:<size>" when both attributes
+// are available, or null when attributes cannot be relied on (caller falls
+// back to readLocalText).
+function fileStamp(path) {
+  try {
+    const f = fm();
+    if (!f) return null;
+    if (!f.fileExistsAtPath_(path)) return "";
+    const a = f.attributesOfItemAtPath_error_(path, null);
+    if (!a) return null;
+    const size = a.NSFileSize !== undefined && a.NSFileSize !== null ? String(a.NSFileSize) : null;
+    const d = a.NSFileModificationDate;
+    let mtime = null;
+    if (d !== undefined && d !== null) {
+      if (typeof d === "number") mtime = String(d);
+      else if (typeof d.timeIntervalSince1970 === "function") mtime = String(d.timeIntervalSince1970());
+      else mtime = String(d);
+    }
+    if (size !== null && mtime !== null) return mtime + ":" + size;
+    return null;
+  } catch (e) { return null; }
+}
 function readLocalText(path) {
   try {
     const s = cls("NSString").stringWithContentsOfFile_encoding_error_(path, 4, null);
@@ -145,6 +225,12 @@ function readPlist(path) {
 function screenSize() {
   const b = cls("UIScreen").mainScreen().bounds();
   return [b[2], b[3]];
+}
+function setFlexibleMask(view) {
+  try {
+    if (view.respondsToSelector_ && !view.respondsToSelector_("setAutoresizingMask:")) return;
+    if (typeof view.setAutoresizingMask_ === "function") view.setAutoresizingMask_(18);
+  } catch (e) {}
 }
 
 // ---------------- audio session ----------------
@@ -262,7 +348,7 @@ function findContainer() {
   return null;
 }
 
-// ---------------- staging files for SpringBoard ----------------
+// ---------------- staging files & cache pruning ----------------
 function stageFile(src, dst) {
   const sourceSize = sizeOf(src);
   if (sourceSize > 0 && exists(dst) && sizeOf(dst) === sourceSize) return true;
@@ -285,11 +371,205 @@ function stageFile(src, dst) {
   return false;
 }
 
+function topLevelSegment(relPath) {
+  if (typeof relPath !== "string" || !relPath.length || relPath[0] === "/") return null;
+  const slash = relPath.indexOf("/");
+  const seg = slash >= 0 ? relPath.slice(0, slash) : relPath;
+  if (!seg || seg === "." || seg === "..") return null;
+  return seg;
+}
+
+function pruneCache(keepFiles) {
+  try {
+    const f = fm();
+    if (!f || !exists(CACHE_BASE)) return;
+    const entries = f.contentsOfDirectoryAtPath_error_(CACHE_BASE, null);
+    if (!entries || !entries.length) return;
+    const keep = {};
+    if (Array.isArray(keepFiles)) {
+      for (let i = 0; i < keepFiles.length; i++) {
+        const seg = topLevelSegment(keepFiles[i]);
+        if (seg) keep[seg] = true;
+      }
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const name = String(entries[i]);
+      if (!name || name === "." || name === "..") continue;
+      if (!keep[name]) remove(CACHE_BASE + "/" + name);
+    }
+  } catch (e) {}
+}
+
+// ---------------- lock screen & reachability managers ----------------
+let coverSheetRef = null;
+let coverSheetMethods = null;
+let lockScreenRef = null;
+let lockScreenMethods = null;
+let reachabilityRef = null;
+let reachabilityMethods = null;
+
+function coverSheetManager() {
+  if (coverSheetRef) return coverSheetRef;
+  try {
+    const managerClass = cls("SBCoverSheetPresentationManager");
+    if (!managerClass) return null;
+    // iOS 27 has sharedInstanceForMainDisplay; older systems have sharedInstance.
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance", "sharedInstanceForMainDisplayIfExists", "sharedInstanceIfExists"]) {
+      try {
+        if (managerClass.respondsToSelector_(name)) {
+          const manager = managerClass[name]();
+          if (manager) { coverSheetRef = manager; return manager; }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+// Which state questions this system's manager understands, asked once.
+function coverSheetInfo(manager) {
+  if (coverSheetMethods) return coverSheetMethods;
+  const found = {};
+  for (const name of ["isVisible", "isVisibleAndNotDisappearing", "isDismissGestureActive", "dismissingCoverSheet", "preparingToDismissCoverSheet"]) {
+    try { found[name] = !!manager.respondsToSelector_(name); } catch (e) { found[name] = false; }
+  }
+  coverSheetMethods = found;
+  return found;
+}
+
+function lockScreenManager() {
+  if (lockScreenRef) return lockScreenRef;
+  try {
+    const managerClass = cls("SBLockScreenManager");
+    if (!managerClass) return null;
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance", "sharedInstanceForMainDisplayIfExists", "sharedInstanceIfExists"]) {
+      try {
+        const known = typeof managerClass.respondsToSelector_ === "function";
+        if (!known || managerClass.respondsToSelector_(name)) {
+          const manager = typeof managerClass[name] === "function" ? managerClass[name]() : null;
+          if (manager) { lockScreenRef = manager; return manager; }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+function lockScreenInfo(manager) {
+  if (lockScreenMethods) return lockScreenMethods;
+  const found = {};
+  for (const name of ["isUILocked", "isLockScreenVisible", "coverSheetViewController"]) {
+    try {
+      found[name] = typeof manager.respondsToSelector_ === "function"
+        ? !!manager.respondsToSelector_(name)
+        : typeof manager[name] === "function";
+    } catch (e) { found[name] = false; }
+  }
+  lockScreenMethods = found;
+  return found;
+}
+
+function lockScreenLocked() {
+  const mgr = lockScreenManager();
+  if (!mgr) return null;
+  const has = lockScreenInfo(mgr);
+  let saw = false;
+  let result = false;
+  if (has.isUILocked) {
+    try { saw = true; if (mgr.isUILocked()) result = true; } catch (e) {}
+  }
+  if (!result && has.isLockScreenVisible) {
+    try { saw = true; if (mgr.isLockScreenVisible()) result = true; } catch (e) {}
+  }
+  return saw ? result : null;
+}
+
+function reachabilityManager() {
+  if (reachabilityRef) return reachabilityRef;
+  try {
+    const managerClass = cls("SBReachabilityManager");
+    if (!managerClass) return null;
+    for (const name of ["sharedInstance", "sharedInstanceIfExists"]) {
+      try {
+        const known = typeof managerClass.respondsToSelector_ === "function";
+        if (!known || managerClass.respondsToSelector_(name)) {
+          const manager = typeof managerClass[name] === "function" ? managerClass[name]() : null;
+          if (manager) { reachabilityRef = manager; return manager; }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+function reachabilityInfo(manager) {
+  if (reachabilityMethods) return reachabilityMethods;
+  const found = {};
+  for (const name of ["reachabilityModeActive", "effectiveReachabilityYOffset", "reachabilityYOffset"]) {
+    try {
+      found[name] = typeof manager.respondsToSelector_ === "function"
+        ? !!manager.respondsToSelector_(name)
+        : typeof manager[name] === "function";
+    } catch (e) { found[name] = false; }
+  }
+  reachabilityMethods = found;
+  return found;
+}
+
+function reachabilityOffset() {
+  const manager = reachabilityManager();
+  if (!manager) return 0;
+  const has = reachabilityInfo(manager);
+  try {
+    if (has.reachabilityModeActive && !manager.reachabilityModeActive()) return 0;
+    let y = 0;
+    if (has.effectiveReachabilityYOffset) y = Number(manager.effectiveReachabilityYOffset()) || 0;
+    else if (has.reachabilityYOffset) y = Number(manager.reachabilityYOffset()) || 0;
+    return Number.isFinite(y) && y > 0 ? y : 0;
+  } catch (e) { return 0; }
+}
+
 // ---------------- players and views ----------------
+function sameView(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try { return a.isEqual_(b) === true; } catch (e) { return false; }
+}
+
+function coversScreen(v) {
+  try {
+    const size = screenSize();
+    const f = v.frame();
+    if (!f) return false;
+    return Number(f[2]) >= size[0] * 0.8 && Number(f[3]) >= size[1] * 0.8;
+  } catch (e) { return false; }
+}
+
+function findDescendantByClass(root, className) {
+  if (!root) return null;
+  let level = [root];
+  for (let depth = 0; depth < 8 && level.length; depth++) {
+    const next = [];
+    for (let i = 0; i < level.length; i++) {
+      const v = level[i];
+      let cname = "";
+      try { cname = String(v.class()); } catch (e) {}
+      if (cname === className) return v;
+      let kids = null;
+      try { kids = v.subviews(); } catch (e) {}
+      if (kids) {
+        for (let j = 0; j < kids.length; j++) next.push(kids[j]);
+      }
+    }
+    level = next;
+  }
+  return null;
+}
+
 function coverSheet() {
   try {
-    const m = cls("SBLockScreenManager").sharedInstance();
-    if (m && m.respondsToSelector_("coverSheetViewController")) {
+    const m = lockScreenManager();
+    if (m && lockScreenInfo(m).coverSheetViewController) {
       const c = m.coverSheetViewController();
       const v = c ? c.viewIfLoaded() : null;
       if (v && String(v.class()) === "CSCoverSheetView") return v;
@@ -297,6 +577,60 @@ function coverSheet() {
   } catch (e) {}
   return views("CSCoverSheetView")[0] || null;
 }
+
+function isLockBackdrop(v) {
+  let n = "";
+  try { n = String(v.class()).toLowerCase(); } catch (e) {}
+  return n.indexOf("wallpaper") >= 0 || n.indexOf("poster") >= 0 || n.indexOf("background") >= 0;
+}
+
+// Prefer CSMainPageView so the Lock Screen overlay lives inside the horizontal
+// Lock Screen page and slides left WITH the clock/camera button when swiping
+// to Camera. Fall back to CSCoverSheetView when CSMainPageView is unavailable
+// or not yet full-screen.
+function lockTarget() {
+  const cs = coverSheet();
+  let page = null;
+  if (cs) {
+    const inside = findDescendantByClass(cs, "CSMainPageView");
+    if (inside && coversScreen(inside)) {
+      let csWin = null, inWin = null;
+      try { csWin = cs.window(); } catch (e) {}
+      try { inWin = inside.window(); } catch (e) {}
+      if (!csWin || inWin) page = inside;
+    }
+  }
+  if (!page) {
+    let list = [];
+    try { list = views("CSMainPageView") || []; } catch (e) { list = []; }
+    for (let i = 0; i < list.length; i++) {
+      const candidate = list[i];
+      let win = null;
+      try { win = candidate.window(); } catch (e) {}
+      if (win && coversScreen(candidate)) { page = candidate; break; }
+    }
+  }
+  if (page) {
+    let above = null;
+    let kids = [];
+    try { kids = page.subviews() || []; } catch (e) { kids = []; }
+    for (let i = 0; i < kids.length; i++) {
+      const s = kids[i];
+      let tag = 0;
+      try { tag = typeof s.tag === "function" ? Number(s.tag()) || 0 : Number(s._tag) || 0; } catch (e) {}
+      if (tag === TAG || tag === CLIPS_TAG) continue;
+      if (isLockBackdrop(s) && coversScreen(s)) {
+        above = s;
+      } else {
+        break;
+      }
+    }
+    return { host: page, above: above, isMainPage: true };
+  }
+  if (cs) return { host: cs, isMainPage: false };
+  return null;
+}
+
 // Finds the view whose next responder is a controller of this class name.
 // Older poster layouts (iOS 17-25) host the Home Screen wallpaper in a
 // PBUIPosterHomeViewController inside SBWallpaperController's private
@@ -346,10 +680,37 @@ function homePosterHost() {
   return null;
 }
 
-function sameView(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  try { return a.isEqual_(b) === true; } catch (e) { return false; }
+// Walks every PBUIPosterSceneLayerHostView inside `win` up to its top-level
+// ancestor under `root` and returns the one with the highest subview index.
+function highestPosterAncestor(root, win, listOverride) {
+  let list = listOverride;
+  if (!list) {
+    list = [];
+    try {
+      if (cls("PBUIPosterSceneLayerHostView")) list = views("PBUIPosterSceneLayerHostView") || [];
+    } catch (e) { list = []; }
+  }
+  if (!list.length) return null;
+  let kids = [];
+  try { kids = root.subviews() || []; } catch (e) { kids = []; }
+  let above = null, aboveIndex = -1;
+  for (let k = 0; k < list.length; k++) {
+    let otherWin = null;
+    try { otherWin = list[k].window(); } catch (e) {}
+    if (win && !sameView(otherWin, win)) continue;
+    let top = list[k], sup = null, underRoot = false;
+    for (let n = 0; n < 16; n++) {
+      try { sup = top.superview(); } catch (e) { sup = null; }
+      if (!sup) break;
+      if (sameView(sup, root)) { underRoot = true; break; }
+      top = sup;
+    }
+    if (!underRoot) continue;
+    let index = -1;
+    for (let j = 0; j < kids.length; j++) if (sameView(kids[j], top)) { index = j; break; }
+    if (index > aboveIndex) { aboveIndex = index; above = top; }
+  }
+  return above;
 }
 
 // A home target says where the Home Screen overlay is inserted:
@@ -382,37 +743,15 @@ function posterSceneTarget() {
     let root = null;
     try { const subs = win.subviews(); root = subs && subs.length ? subs[0] : null; } catch (e) {}
     if (!root) continue;
-    // A wallpaper window can hold more than one poster host (lock and home).
-    // Walk every host of this window up to its top-level ancestor under the
-    // window's root view and keep the last one, so the overlay ends up above
-    // all posters and below the views that come after them.
-    let above = null, aboveIndex = -1;
-    for (let k = 0; k < list.length; k++) {
-      let otherWin = null;
-      try { otherWin = list[k].window(); } catch (e) {}
-      if (!sameView(otherWin, win)) continue;
-      let top = list[k], parent = null, underRoot = false;
-      for (let n = 0; n < 16; n++) {
-        try { parent = top.superview(); } catch (e) { parent = null; }
-        if (!parent) break;
-        if (sameView(parent, root)) { underRoot = true; break; }
-        top = parent;
-      }
-      if (!underRoot) continue;
-      let kids = [];
-      try { kids = root.subviews() || []; } catch (e) { kids = []; }
-      let index = -1;
-      for (let j = 0; j < kids.length; j++) if (sameView(kids[j], top)) { index = j; break; }
-      if (index > aboveIndex) { aboveIndex = index; above = top; }
-    }
+    const above = highestPosterAncestor(root, win, list);
     if (above) {
-      const target = { host: root, above: above };
+      const target = { host: root, above: above, isPosterScene: true };
       if (winClass.indexOf("Wallpaper") >= 0) return target;
       if (!fallback) fallback = target;
     } else {
       let sup = null;
       try { sup = host.superview(); } catch (e) {}
-      if (sup && !fallback) fallback = { host: sup };
+      if (sup && !fallback) fallback = { host: sup, isPosterScene: true };
     }
   }
   return fallback;
@@ -429,29 +768,24 @@ function homeAnchorTarget() {
     if (list.length) { anchor = list[0]; break; }
   }
   if (!anchor) return null;
-  const size = screenSize();
-  const minWidth = size[0] * 0.8, minHeight = size[1] * 0.8;
   const isWallpaper = (v) => {
     let n = "";
     try { n = String(v.class()).toLowerCase(); } catch (e) {}
     return n.indexOf("wallpaper") >= 0 || n.indexOf("poster") >= 0;
   };
-  const coversScreen = (v) => {
-    try { const f = v.frame(); return f[2] >= minWidth && f[3] >= minHeight; } catch (e) { return false; }
-  };
   let cur = anchor;
   for (let n = 0; n < 16 && cur; n++) {
-    let parent = null;
-    try { parent = cur.superview(); } catch (e) {}
-    if (!parent) break;
+    let sup = null;
+    try { sup = cur.superview(); } catch (e) {}
+    if (!sup) break;
     let kids = [];
-    try { kids = parent.subviews() || []; } catch (e) { kids = []; }
+    try { kids = sup.subviews() || []; } catch (e) { kids = []; }
     for (let i = 0; i < kids.length; i++) {
       const s = kids[i];
       if (sameView(s, cur)) break;
-      if (isWallpaper(s) && coversScreen(s)) return { host: parent, above: s };
+      if (isWallpaper(s) && coversScreen(s)) return { host: sup, above: s };
     }
-    cur = parent;
+    cur = sup;
   }
   let sv = null;
   try { sv = anchor.superview(); } catch (e) {}
@@ -487,11 +821,18 @@ function homeWallpaperTarget() {
   return homeAnchorTarget();
 }
 
-// Lock screen keeps the overlay at the back of CSCoverSheetView. The Home
-// Screen overlay is inserted above/below the sibling the target names (so it
-// lands between the poster and the floating/dimming views), or on top of host.
+// Lock screen keeps the overlay at the back of CSMainPageView (above any
+// full-screen wallpaper/poster/background sibling) or CSCoverSheetView.
+// Home Screen inserts above/below the target sibling (between poster and
+// floating/dimming views), or on top of host.
 function insertOverlay(box, host, place, target) {
   if (place === "lock") {
+    if (target && target.above) {
+      try { host.insertSubview_aboveSubview_(box, target.above); } catch (e) {}
+      let attached = false;
+      try { attached = !!box.superview(); } catch (e) {}
+      if (attached) return;
+    }
     host.call("insertSubview:atIndex:", box, 0);
     return;
   }
@@ -504,6 +845,62 @@ function insertOverlay(box, host, place, target) {
     let attached = false;
     try { attached = !!box.superview(); } catch (e) {}
     if (attached) return;
+  }
+}
+
+// Keep the Home overlay above all PosterBoard scene layers and mirror any
+// Reachability Y-offset so the live wallpaper follows Reachability smoothly
+// without tearing down the player or web view.
+function syncHomeLayout() {
+  const box = shown.home;
+  if (!box) return;
+  let host = null;
+  try { host = box.superview(); } catch (e) { host = null; }
+  if (!host) return;
+
+  if (homeTargetIsPosterScene) {
+    let win = null;
+    try { win = host.window(); } catch (e) {}
+    const topPoster = highestPosterAncestor(host, win, null);
+    if (topPoster) homePosterSibling = topPoster;
+  }
+
+  if (homePosterSibling) {
+    try {
+      const kids = host.subviews() || [];
+      let boxIndex = -1, posterIndex = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (sameView(kids[i], box)) boxIndex = i;
+        if (sameView(kids[i], homePosterSibling)) posterIndex = i;
+      }
+      if (posterIndex >= 0 && boxIndex >= 0 && boxIndex < posterIndex) {
+        host.insertSubview_aboveSubview_(box, homePosterSibling);
+      }
+    } catch (e) {}
+  }
+
+  let targetY = reachabilityOffset();
+  if (!targetY && homePosterSibling) {
+    try {
+      const pf = homePosterSibling.frame();
+      if (pf && Number.isFinite(Number(pf[1])) && Number(pf[1]) > 0) {
+        targetY = Number(pf[1]);
+      }
+    } catch (e) {}
+  }
+
+  let curFrame = null;
+  try { curFrame = box.frame(); } catch (e) {}
+  const size = screenSize();
+  const x = curFrame ? Number(curFrame[0]) || 0 : 0;
+  const curY = curFrame ? Number(curFrame[1]) || 0 : homeAppliedY;
+  const w = curFrame && Number(curFrame[2]) > 0 ? Number(curFrame[2]) : size[0];
+  const h = curFrame && Number(curFrame[3]) > 0 ? Number(curFrame[3]) : size[1];
+  if (Math.abs(targetY - curY) > 0.5 || Math.abs(targetY - homeAppliedY) > 0.5) {
+    try {
+      box.setFrame_([x, targetY, w, h]);
+      homeAppliedY = targetY;
+    } catch (e) {}
   }
 }
 
@@ -535,6 +932,7 @@ function syncHomeVisibility(state) {
   const hide = homeHidesUnderLock(state);
   try { if (!!box.isHidden() !== hide) box.setHidden_(hide); } catch (e) {}
 }
+
 function webClass() {
   let k = cls("WKWebView");
   if (!k) {
@@ -546,30 +944,119 @@ function webClass() {
   }
   return k;
 }
+
 function wanted(place) {
   const where = String((manifest && manifest.where) || "both").toLowerCase();
   return (manifest && manifest.kind) &&
     (where === "both" || where === (place === "lock" ? "lock" : "home"));
 }
 
+function evaluateJS(web, code) {
+  try {
+    if (typeof web.evaluateJavaScript_completionHandler_ === "function") {
+      web.evaluateJavaScript_completionHandler_(code, null);
+      return;
+    }
+  } catch (e) {}
+  try { web.call("evaluateJavaScript:completionHandler:", code, null); return; } catch (e) {}
+  try { if (typeof web.evaluateJavaScript_ === "function") web.evaluateJavaScript_(code); } catch (e) {}
+}
+
+function suspendWebMedia(web, suspended) {
+  try {
+    if (typeof web.setAllMediaPlaybackSuspended_completionHandler_ === "function" &&
+        (!web.respondsToSelector_ || web.respondsToSelector_("setAllMediaPlaybackSuspended:completionHandler:"))) {
+      web.setAllMediaPlaybackSuspended_completionHandler_(!!suspended, null);
+      return;
+    }
+  } catch (e) {}
+  if (suspended) {
+    try {
+      if (typeof web.pauseAllMediaPlaybackWithCompletionHandler_ === "function" &&
+          (!web.respondsToSelector_ || web.respondsToSelector_("pauseAllMediaPlaybackWithCompletionHandler:"))) {
+        web.pauseAllMediaPlaybackWithCompletionHandler_(null);
+      }
+    } catch (e) {}
+  }
+}
+
+function resetHookState() {
+  lastHookStateKey = "";
+}
+
 function removeAt(place) {
   const item = shown[place];
+  const kind = shownKind[place];
   shown[place] = null;
   shownKind[place] = null;
+  webPaused[place] = null;
+  lastTiltSent[place] = null;
+  if (place === "home") {
+    homePosterSibling = null;
+    homeTargetIsPosterScene = false;
+    homeAppliedY = 0;
+  } else if (place === "lock") {
+    lockHostIsMainPage = false;
+  }
   if (!item) return;
+  if (kind === "web") {
+    evaluateJS(item, "window.driftDispose&&window.driftDispose()");
+    try { if (typeof item.stopLoading === "function") item.stopLoading(); } catch (e) {}
+    try {
+      if (typeof item.loadHTMLString_baseURL_ === "function") item.loadHTMLString_baseURL_("", null);
+    } catch (e) {}
+  }
   try { item.removeFromSuperview(); } catch (e) {}
 }
 
-function clearVisuals() {
+function clearVisuals(purgeCache) {
   removeAt("lock");
   removeAt("home");
   stopTilt();
-  if (player) { try { player.pause(); } catch (e) {} }
+  if (looper) {
+    try {
+      if (!looper.respondsToSelector_ || looper.respondsToSelector_("disableLooping")) {
+        if (typeof looper.disableLooping === "function") looper.disableLooping();
+      }
+    } catch (e) {}
+  }
+  if (player) {
+    try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
+    try { player.pause(); } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("removeAllItems")) {
+        if (typeof player.removeAllItems === "function") player.removeAllItems();
+      }
+    } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("replaceCurrentItemWithPlayerItem:")) {
+        if (typeof player.replaceCurrentItemWithPlayerItem_ === "function") player.replaceCurrentItemWithPlayerItem_(null);
+      }
+    } catch (e) {}
+  }
   player = null;
   looper = null;
+  playerRunning = false;
   prerollUntil = 0;
   manifest = null;
+  resetHookState();
   restoreAudioSession();
+  if (purgeCache) pruneCache([]);
+}
+
+function manifestRate() {
+  if (!manifest || manifest.rate === undefined || manifest.rate === null) return 1;
+  const r = Number(manifest.rate);
+  if (!Number.isFinite(r) || r <= 0) return 1;
+  return Math.max(0.25, Math.min(2.0, r));
+}
+
+function dimForPlace(place) {
+  if (!manifest) return 0;
+  const raw = (place === "home" && manifest.homeDim !== undefined && manifest.homeDim !== null)
+    ? manifest.homeDim
+    : manifest.dim;
+  return Math.min(1, Math.max(0, Number(raw) || 0));
 }
 
 function prepareVideo() {
@@ -582,8 +1069,23 @@ function prepareVideo() {
     const url = cls("NSURL").fileURLWithPath_(path);
     const item = cls("AVPlayerItem").playerItemWithURL_(url);
     player = cls("AVQueuePlayer").alloc().init();
+    playerRunning = false;
     player.setMuted_(!manifest.sound);
     try { player.setPreventsDisplaySleepDuringVideoPlayback_(false); } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("setAutomaticallyWaitsToMinimizeStalling:")) {
+        if (typeof player.setAutomaticallyWaitsToMinimizeStalling_ === "function") {
+          player.setAutomaticallyWaitsToMinimizeStalling_(false);
+        }
+      }
+    } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("setAllowsExternalPlayback:")) {
+        if (typeof player.setAllowsExternalPlayback_ === "function") {
+          player.setAllowsExternalPlayback_(false);
+        }
+      }
+    } catch (e) {}
     whenGone(player, "pause", 0);
     try {
       looper = cls("AVPlayerLooper").call("playerLooperWithPlayer:templateItem:", player, item);
@@ -601,6 +1103,7 @@ function prepareVideo() {
     say("video", "failed: " + e);
     player = null;
     looper = null;
+    playerRunning = false;
   }
 }
 
@@ -608,6 +1111,7 @@ function attachVideo(host, place, frame, target) {
   if (!player) return;
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
+  setFlexibleMask(box);
   box.setTag_(TAG);
   box.setUserInteractionEnabled_(false);
 
@@ -617,11 +1121,15 @@ function attachVideo(host, place, frame, target) {
   layer.setVideoGravity_(GRAVITY[String(manifest.fill || "fill").toLowerCase()] || GRAVITY.fill);
   box.layer().addSublayer_(layer);
 
-  const dim = cls("UIView").alloc().init();
-  dim.setFrame_(frame);
-  dim.setBackgroundColor_(cls("UIColor").blackColor());
-  dim.setAlpha_(Math.min(1, Math.max(0, Number(manifest.dim) || 0)));
-  box.addSubview_(dim);
+  const dimAlpha = dimForPlace(place);
+  if (dimAlpha > 0) {
+    const dim = cls("UIView").alloc().init();
+    dim.setFrame_(frame);
+    setFlexibleMask(dim);
+    dim.setBackgroundColor_(cls("UIColor").blackColor());
+    dim.setAlpha_(dimAlpha);
+    box.addSubview_(dim);
+  }
 
   try { box.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius()); } catch (e) {}
   box.setClipsToBounds_(true);
@@ -638,7 +1146,33 @@ function attachWeb(host, place, frame, target) {
     return;
   }
   const config = cls("WKWebViewConfiguration").alloc().init();
+  try {
+    if (!config.respondsToSelector_ || config.respondsToSelector_("setAllowsInlineMediaPlayback:")) {
+      if (typeof config.setAllowsInlineMediaPlayback_ === "function") config.setAllowsInlineMediaPlayback_(true);
+    }
+  } catch (e) {}
+  try {
+    if (!config.respondsToSelector_ || config.respondsToSelector_("setMediaTypesRequiringUserActionForPlayback:")) {
+      if (typeof config.setMediaTypesRequiringUserActionForPlayback_ === "function") {
+        // WKAudiovisualMediaTypeNone (0) when Play sound is enabled;
+        // WKAudiovisualMediaTypeAudio (1) when muted so silent web wallpapers
+        // never autoplay unsolicited audio while still allowing muted video.
+        config.setMediaTypesRequiringUserActionForPlayback_(manifest.sound ? 0 : 1);
+      }
+    }
+  } catch (e) {}
+  try {
+    const storeClass = cls("WKWebsiteDataStore");
+    if (storeClass && (!storeClass.respondsToSelector_ || storeClass.respondsToSelector_("nonPersistentDataStore"))) {
+      const store = typeof storeClass.nonPersistentDataStore === "function" ? storeClass.nonPersistentDataStore() : null;
+      if (store && (!config.respondsToSelector_ || config.respondsToSelector_("setWebsiteDataStore:"))) {
+        if (typeof config.setWebsiteDataStore_ === "function") config.setWebsiteDataStore_(store);
+      }
+    }
+  } catch (e) {}
+
   const web = WK.alloc().call("initWithFrame:configuration:", frame, config);
+  setFlexibleMask(web);
   web.setTag_(TAG);
   web.setUserInteractionEnabled_(!!manifest.interactive);
   web.setOpaque_(false);
@@ -657,6 +1191,8 @@ function attachWeb(host, place, frame, target) {
   insertOverlay(web, host, place, target);
   shown[place] = web;
   shownKind[place] = "web";
+  webPaused[place] = null;
+  lastTiltSent[place] = null;
 
   const entry = CACHE_BASE + "/" + manifest.entry;
   const rootRel = manifest.root || manifest.entry.substring(0, manifest.entry.lastIndexOf("/"));
@@ -672,56 +1208,42 @@ function attachWeb(host, place, frame, target) {
   }
 }
 
+function clearOrphans(host) {
+  if (!host) return;
+  for (let i = 0; i < 8; i++) {
+    let old = null;
+    try { old = host.viewWithTag_(TAG); } catch (e) { old = null; }
+    if (!old) break;
+    try { old.removeFromSuperview(); } catch (e) {}
+  }
+}
+
 function attach(place) {
-  const target = place === "lock" ? { host: coverSheet() } : homeWallpaperTarget();
+  const target = place === "lock" ? lockTarget() : homeWallpaperTarget();
   const host = target ? target.host : null;
   if (!host) {
     say(place, "no " + place + " screen view found yet");
     return;
   }
-  // What an earlier run of the app may have left in this host.
-  for (let i = 0; i < 8; i++) {
-    const old = host.viewWithTag_(TAG);
-    if (!old) break;
-    old.removeFromSuperview();
+  // Remove what an earlier run (or a fallback CSCoverSheetView attachment) left.
+  clearOrphans(host);
+  if (place === "lock" && target.isMainPage) {
+    const cs = coverSheet();
+    if (cs && !sameView(cs, host)) clearOrphans(cs);
   }
   const size = screenSize();
   const frame = [0, 0, size[0], size[1]];
   if (manifest.kind === "video") attachVideo(host, place, frame, target);
   else attachWeb(host, place, frame, target);
-  if (place === "home") syncHomeVisibility();
-}
-
-let coverSheetRef = null;
-let coverSheetMethods = null;
-
-function coverSheetManager() {
-  if (coverSheetRef) return coverSheetRef;
-  try {
-    const managerClass = cls("SBCoverSheetPresentationManager");
-    if (!managerClass) return null;
-    // iOS 27 has sharedInstanceForMainDisplay; older systems have sharedInstance.
-    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance", "sharedInstanceForMainDisplayIfExists", "sharedInstanceIfExists"]) {
-      try {
-        if (managerClass.respondsToSelector_(name)) {
-          const manager = managerClass[name]();
-          if (manager) { coverSheetRef = manager; return manager; }
-        }
-      } catch (e) {}
-    }
-  } catch (e) {}
-  return null;
-}
-
-// Which state questions this system's manager understands, asked once.
-function coverSheetInfo(manager) {
-  if (coverSheetMethods) return coverSheetMethods;
-  const found = {};
-  for (const name of ["isVisible", "isVisibleAndNotDisappearing", "isDismissGestureActive", "dismissingCoverSheet", "preparingToDismissCoverSheet"]) {
-    try { found[name] = !!manager.respondsToSelector_(name); } catch (e) { found[name] = false; }
+  if (place === "lock") {
+    lockHostIsMainPage = !!target.isMainPage;
+  } else if (place === "home") {
+    homePosterSibling = target.above || null;
+    homeTargetIsPosterScene = !!target.isPosterScene;
+    homeAppliedY = 0;
+    syncHomeVisibility();
+    syncHomeLayout();
   }
-  coverSheetMethods = found;
-  return found;
 }
 
 // Where the cover sheet is right now.
@@ -729,8 +1251,8 @@ function coverSheetInfo(manager) {
 //            for the whole dismissal, including the swipe-up animation.
 //   leaving  it has started to leave (under the user's finger, or in an
 //            animated unlock), or it is in the middle of doing so.
-// The 1 s tick is the fallback; watchCoverSheet() calls this at the instant
-// SpringBoard starts or finishes a presentation/dismissal.
+// Cross-checks SBLockScreenManager (isUILocked / isLockScreenVisible) so
+// locking over a full-screen app can never be misread as unlocked.
 function lockState() {
   const manager = coverSheetManager();
   if (manager) {
@@ -740,7 +1262,10 @@ function lockState() {
       try { visible = !!manager.isVisible(); } catch (e) { visible = null; }
     }
     if (visible !== null) {
-      if (!visible) return { locked: false, leaving: false };
+      if (!visible) {
+        if (lockScreenLocked() === true) return { locked: true, leaving: false };
+        return { locked: false, leaving: false };
+      }
       let leaving = false;
       try { if (has.isDismissGestureActive && manager.isDismissGestureActive()) leaving = true; } catch (e) {}
       try { if (!leaving && has.dismissingCoverSheet && manager.dismissingCoverSheet()) leaving = true; } catch (e) {}
@@ -749,16 +1274,45 @@ function lockState() {
       return { locked: true, leaving: leaving };
     }
   }
-  try {
-    return { locked: !!cls("SBLockScreenManager").sharedInstance().isUILocked(), leaving: false };
-  } catch (e) {
-    return { locked: true, leaving: false };
+  const fallbackLocked = lockScreenLocked();
+  if (fallbackLocked !== null) return { locked: fallbackLocked, leaving: false };
+  return { locked: true, leaving: false };
+}
+
+function syncWebPlayback(state) {
+  if (!manifest || manifest.kind !== "web") return;
+  const current = state || lockState();
+  const smart = smartPauseEnabled();
+  const powerAwake = !smart || (!lowPowerMode() && screenIsOn());
+  const frontApp = (smart && !current.locked) ? frontAppBundle() : null;
+
+  for (const place of ["lock", "home"]) {
+    const web = shownKind[place] === "web" ? shown[place] : null;
+    if (!web) { webPaused[place] = null; continue; }
+    let viewVisible = true;
+    try { viewVisible = !web.isHidden(); } catch (e) { viewVisible = true; }
+    let shouldRun = false;
+    if (place === "lock") {
+      shouldRun = viewVisible && powerAwake && current.locked;
+    } else {
+      shouldRun = viewVisible && powerAwake && (!current.locked || current.leaving) && !frontApp;
+    }
+    const wantPaused = !shouldRun;
+    if (webPaused[place] === wantPaused) continue;
+    webPaused[place] = wantPaused;
+    evaluateJS(web, "window.driftSetPaused&&window.driftSetPaused(" + (wantPaused ? "true" : "false") + ")");
+    suspendWebMedia(web, wantPaused);
   }
 }
 
 function playOrPause(state) {
-  if (!player || !manifest || manifest.kind !== "video") return;
+  if (!manifest) return;
   const current = state || lockState();
+  if (manifest.kind === "web") {
+    syncWebPlayback(current);
+    return;
+  }
+  if (!player || manifest.kind !== "video") return;
   // The player follows whichever overlay is in front. While the cover sheet is
   // still fully up that is the lock overlay; once it starts to leave (or is
   // gone) it is the Home overlay, which is already visible by then.
@@ -770,23 +1324,42 @@ function playOrPause(state) {
   }
   // Smart pause (on by default, switchable in jinsb's tweak settings): pause
   // while saving power (Low Power Mode or display off) or while the Home
-  // wallpaper is actually covered by another app. The lock overlay stays
-  // visible above any app, so locking resumes playback immediately.
+  // wallpaper is actually covered by another app. While the Cover Sheet is on
+  // screen (even during the unlock swipe), the Lock Screen sits above any app.
   let awake = true;
   if (smartPauseEnabled()) {
     if (lowPowerMode()) awake = false;
     if (!screenIsOn()) awake = false;
-    if (!lockedOverlay && frontBundle) awake = false;
+    if (!current.locked && frontAppBundle()) awake = false;
   }
   let run = visible && awake;
   if (!run && awake && Date.now() < prerollUntil) run = true;
-  cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player);
-  if (!run) { player.pause(); return; }
+  if (!run) {
+    if (playerRunning) {
+      try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
+      player.pause();
+      playerRunning = false;
+    }
+    return;
+  }
+  try { cls("AVQueuePlayer").cancelPreviousPerformRequestsWithTarget_(player); } catch (e) {}
   // A muted AVPlayer still activates SpringBoard's audio session on play;
   // make it mix first so the loop never interrupts music or a PiP video.
   mixAudioSession();
-  player.play();
-  // When the display goes dark SpringBoard pauses the video itself.
+  const rate = manifestRate();
+  if (!playerRunning || rate === 1) {
+    player.play();
+  }
+  if (rate !== 1) {
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("setRate:")) {
+        if (typeof player.setRate_ === "function") player.setRate_(rate);
+      }
+    } catch (e) {}
+  }
+  playerRunning = true;
+  // Deadman pause while running: if the display goes dark and ticks stop,
+  // SpringBoard pauses the video itself after 3 seconds.
   player.call("performSelector:withObject:afterDelay:", "pause", null, 3);
 }
 
@@ -800,12 +1373,43 @@ function clampTilt(value) {
   const number = Number(value) || 0;
   return Math.max(-1, Math.min(1, number));
 }
-function webViews() {
-  const result = [];
-  for (const place of ["lock", "home"]) {
-    if (shownKind[place] === "web" && shown[place]) result.push(shown[place]);
+function tiltTarget(state) {
+  if (!on || !tiltEnabled()) return null;
+  if (!screenIsOn() || lowPowerMode()) return null;
+  const current = state || lockState();
+  if (!current.locked && frontAppBundle()) return null;
+  const lockedOverlay = current.locked && !current.leaving;
+  const place = lockedOverlay ? "lock" : "home";
+  const web = shownKind[place] === "web" ? shown[place] : null;
+  if (!web) return null;
+  try { if (web.isHidden()) return null; } catch (e) {}
+  return { place: place, view: web };
+}
+function startTiltLoop() {
+  if (tiltTimerStop || tiltLoopActive) return;
+  if (typeof after === "function") {
+    tiltLoopActive = true;
+    const token = ++tiltToken;
+    function step() {
+      if (!tiltLoopActive || tiltToken !== token) return;
+      tiltTick();
+      if (tiltLoopActive && tiltToken === token) {
+        try { after(TILT_INTERVAL, step); } catch (e) { tiltLoopActive = false; }
+      }
+    }
+    try { after(TILT_INTERVAL, step); } catch (e) { tiltLoopActive = false; }
+    return;
   }
-  return result;
+  const stop = every(TILT_INTERVAL, tiltTick);
+  tiltTimerStop = typeof stop === "function" ? stop : (() => {});
+}
+function stopTiltLoop() {
+  tiltLoopActive = false;
+  tiltToken++;
+  if (tiltTimerStop) {
+    try { tiltTimerStop(); } catch (e) {}
+    tiltTimerStop = null;
+  }
 }
 function startTiltMotion() {
   try {
@@ -818,7 +1422,7 @@ function startTiltMotion() {
   } catch (e) { tiltMotion = null; return false; }
   try {
     if (tiltMotion.isDeviceMotionAvailable()) {
-      try { tiltMotion.setDeviceMotionUpdateInterval_(1 / 30); } catch (e) {}
+      try { tiltMotion.setDeviceMotionUpdateInterval_(TILT_INTERVAL); } catch (e) {}
       tiltMotion.startDeviceMotionUpdates();
       tiltMode = "device";
       return true;
@@ -826,7 +1430,7 @@ function startTiltMotion() {
   } catch (e) {}
   try {
     if (tiltMotion.isAccelerometerAvailable()) {
-      try { tiltMotion.setAccelerometerUpdateInterval_(1 / 30); } catch (e) {}
+      try { tiltMotion.setAccelerometerUpdateInterval_(TILT_INTERVAL); } catch (e) {}
       tiltMotion.startAccelerometerUpdates();
       tiltMode = "accel";
       return true;
@@ -835,6 +1439,9 @@ function startTiltMotion() {
   return false;
 }
 function stopTilt() {
+  stopTiltLoop();
+  lastTiltSent.lock = null;
+  lastTiltSent.home = null;
   if (!tiltRunning && !tiltMode) return;
   try {
     if (tiltMotion) {
@@ -847,6 +1454,15 @@ function stopTilt() {
   tiltX = 0;
   tiltY = 0;
   tiltRetryAt = 0;
+}
+function syncTilt(state) {
+  const target = tiltTarget(state);
+  if (!target) {
+    stopTilt();
+    return false;
+  }
+  startTiltLoop();
+  return true;
 }
 function readTilt() {
   if (!tiltMotion) return null;
@@ -875,20 +1491,11 @@ function readTilt() {
   return null;
 }
 function evaluateTilt(web, x, y) {
-  const code = "window.driftTilt&&window.driftTilt(" + x + "," + y + ")";
-  try {
-    if (typeof web.evaluateJavaScript_completionHandler_ === "function") {
-      web.evaluateJavaScript_completionHandler_(code, null);
-      return;
-    }
-  } catch (e) {}
-  try { web.call("evaluateJavaScript:completionHandler:", code, null); return; } catch (e) {}
-  try { if (typeof web.evaluateJavaScript_ === "function") web.evaluateJavaScript_(code); } catch (e) {}
+  evaluateJS(web, "window.driftTilt&&window.driftTilt(" + x + "," + y + ")");
 }
 function tiltTick() {
-  if (!on || !tiltEnabled()) { stopTilt(); return; }
-  const views = webViews();
-  if (!views.length) { stopTilt(); return; }
+  const target = tiltTarget();
+  if (!target) { stopTilt(); return; }
   if (!tiltRunning) {
     if (Date.now() < tiltRetryAt) return;
     if (!startTiltMotion()) { tiltRetryAt = Date.now() + 5000; return; }
@@ -896,13 +1503,29 @@ function tiltTick() {
   }
   const raw = readTilt();
   if (!raw) return;
-  tiltX += (raw[0] - tiltX) * 0.25;
-  tiltY += (raw[1] - tiltY) * 0.25;
+  tiltX += (raw[0] - tiltX) * 0.3;
+  tiltY += (raw[1] - tiltY) * 0.3;
   if (Math.abs(tiltX) < 0.0005) tiltX = 0;
   if (Math.abs(tiltY) < 0.0005) tiltY = 0;
-  const x = Math.round(clampTilt(tiltX) * 10000) / 10000;
-  const y = Math.round(clampTilt(tiltY) * 10000) / 10000;
-  for (const web of views) evaluateTilt(web, x, y);
+  const x = Math.round(clampTilt(tiltX) * 1000) / 1000;
+  const y = Math.round(clampTilt(tiltY) * 1000) / 1000;
+  const prev = lastTiltSent[target.place];
+  if (prev && prev.x === x && prev.y === y) return;
+  lastTiltSent[target.place] = { x: x, y: y };
+  evaluateTilt(target.view, x, y);
+}
+
+function isViewMounted(place, view) {
+  if (!view) return false;
+  let sup = null;
+  try { sup = view.superview(); } catch (e) { sup = null; }
+  if (!sup) return false;
+  if (place === "lock" && lockHostIsMainPage) {
+    let grand = null;
+    try { grand = sup.superview(); } catch (e) { grand = null; }
+    if (!grand) return false;
+  }
+  return true;
 }
 
 function update() {
@@ -911,7 +1534,18 @@ function update() {
     try {
       if (!wanted(place)) { removeAt(place); continue; }
       const view = shown[place];
-      if (view && view.superview()) continue;
+      if (isViewMounted(place, view)) {
+        if (place === "lock" && !lockHostIsMainPage) {
+          const better = lockTarget();
+          if (better && better.isMainPage) {
+            removeAt("lock");
+            attach("lock");
+          }
+        } else if (place === "home") {
+          syncHomeLayout();
+        }
+        continue;
+      }
       removeAt(place);
       attach(place);
     } catch (e) {
@@ -927,7 +1561,7 @@ function loadManifest(raw) {
     say("manifest", "could not read the Drift manifest: " + e);
     return false;
   }
-  clearVisuals();
+  clearVisuals(false);
   if (!parsed || (parsed.kind !== "video" && parsed.kind !== "web") || !parsed.entry) {
     say("manifest", "Drift has no active wallpaper");
     return false;
@@ -944,6 +1578,15 @@ function loadManifest(raw) {
       return false;
     }
   }
+  const keepFiles = files.slice();
+  if (parsed.entry) keepFiles.push(parsed.entry);
+  if (parsed.root) keepFiles.push(parsed.root);
+  if (parsed.clips && typeof parsed.clips === "object") {
+    if (typeof parsed.clips.unlock === "string") keepFiles.push(parsed.clips.unlock);
+    if (typeof parsed.clips.lock === "string") keepFiles.push(parsed.clips.lock);
+  }
+  pruneCache(keepFiles);
+
   manifest = parsed;
   manifest._files = files;
   if (parsed.kind === "video") prepareVideo();
@@ -961,10 +1604,16 @@ function loadManifest(raw) {
 // Only methods whose arguments are objects, booleans or numbers are hooked:
 // jinsb's bridge cannot pass a block argument back to the original method
 // (such as the completion block of setCoverSheetPresented:animated:...).
-function coverSheetChanged() {
+function coverSheetChanged(force) {
+  if (!on || !manifest) return;
   const state = lockState();
+  const front = !state.locked ? (frontAppBundle() || "") : "";
+  const key = (state.locked ? "1" : "0") + "|" + (state.leaving ? "1" : "0") + "|" + front;
+  if (!force && key === lastHookStateKey) return;
+  lastHookStateKey = key;
   try { syncHomeVisibility(state); } catch (e) {}
   try { playOrPause(state); } catch (e) {}
+  try { syncTilt(state); } catch (e) {}
 }
 
 function watchCoverSheet() {
@@ -972,7 +1621,6 @@ function watchCoverSheet() {
   const events = [
     // Swipe up / dismissal beginning.
     "coverSheetSlidingViewControllerUserDismissGestureBegan:",
-    "coverSheetSlidingViewController:dismissGestureChangedWithProgress:",
     "coverSheetSlidingViewController:prepareForDismissalTransitionForReversingTransition:forUserGesture:",
     "coverSheetSlidingViewController:committingToEndPresented:",
     "coverSheetSlidingViewController:isTransitioning:",
@@ -992,7 +1640,7 @@ function watchCoverSheet() {
   ];
   function changed(self, orig) {
     const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
-    coverSheetChanged();
+    coverSheetChanged(false);
     return result;
   }
   for (const sel of events) {
@@ -1002,69 +1650,143 @@ function watchCoverSheet() {
   for (const sel of ["viewWillAppear:", "viewWillDisappear:"]) {
     try { hook("CSCoverSheetViewController", sel, changed); } catch (e) {}
   }
+  for (const sel of ["_lockStateChanged", "lockScreenViewControllerDidPresent", "lockScreenViewControllerDidDismiss"]) {
+    try { hook("SBLockScreenManager", sel, changed); } catch (e) {}
+  }
 }
 watchCoverSheet();
 
 function watchEnvironment() {
-  // Only hook the front-display change here (the same hook other jinsb
-  // tweaks use). Low Power Mode and the backlight state are checked on the
-  // 1 s tick instead of hooking SpringBoard's power/backlight callbacks:
-  // those extra hooks run in the middle of SpringBoard's own Low Power Mode
-  // handling and caused a respring when Low Power Mode was switched on.
+  // Hook the front-display change and safe Reachability observers only.
+  // Low Power Mode and backlight state are polled cleanly on the 1 s tick
+  // (never hooking SBBacklightController, SBLowPowerModeAlwaysOnPolicy, or
+  // SBFLockScreenDateViewController, which caused a respring on LPM toggle).
   try {
     hook("SpringBoard", "frontDisplayDidChange:", function (self, orig, display) {
       const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
       noteFrontDisplay(display);
-      try { coverSheetChanged(); } catch (e) {}
+      try { coverSheetChanged(false); } catch (e) {}
       return result;
     });
   } catch (e) {}
+  for (const sel of ["handleReachabilityYOffsetDidChange", "_notifyObserversReachabilityModeActive:"]) {
+    try {
+      hook("SBReachabilityManager", sel, function (self, orig) {
+        const result = orig.apply(null, Array.prototype.slice.call(arguments, 2));
+        try { if (on && shown.home) syncHomeLayout(); } catch (e) {}
+        return result;
+      });
+    } catch (e) {}
+  }
 }
 watchEnvironment();
 
 if (typeof onPrefs === "function") {
   onPrefs(() => {
-    try { playOrPause(); } catch (e) {}
+    resetHookState();
+    asleep = false;
+    try {
+      const state = lockState();
+      playOrPause(state);
+      syncTilt(state);
+    } catch (e) {}
   });
 }
 
 function tick() {
   if (!on) return;
   try {
+    const smart = smartPauseEnabled();
+    const screenOnNow = screenIsOn();
+    if (smart && !screenOnNow) {
+      if (!asleep) {
+        asleep = true;
+        resetHookState();
+        const state = lockState();
+        playOrPause(state);
+        syncTilt(state);
+      }
+      return;
+    }
+    if (asleep) {
+      asleep = false;
+      resetHookState();
+    }
+
     if (!container) {
       if (Date.now() < nextScan) return;
       container = findContainer();
       if (!container) {
         nextScan = Date.now() + 3000;
-        if (currentRaw) { clearVisuals(); currentRaw = ""; }
+        if (currentRaw) { clearVisuals(true); currentRaw = ""; manifestStamp = ""; }
         return;
       }
     }
-    const raw = readLocalText(container + "/" + MANIFEST_REL);
-    if (raw === null) {
-      if (currentRaw) { clearVisuals(); currentRaw = ""; }
+
+    const manifestPath = container + "/" + MANIFEST_REL;
+    const stamp = fileStamp(manifestPath);
+    if (stamp === "") {
+      manifestStamp = "";
+      if (currentRaw) { clearVisuals(true); currentRaw = ""; }
       return;
     }
-    if (raw !== currentRaw) {
-      if (Date.now() < retryAt) return;
-      if (loadManifest(raw)) currentRaw = raw;
-      else { currentRaw = ""; retryAt = Date.now() + 1500; }
+    if (stamp === null || stamp !== manifestStamp || !currentRaw || retryAt > 0) {
+      const raw = readLocalText(manifestPath);
+      if (raw === null) {
+        manifestStamp = "";
+        if (currentRaw) { clearVisuals(true); currentRaw = ""; }
+        return;
+      }
+      if (raw !== currentRaw) {
+        if (Date.now() < retryAt) return;
+        if (loadManifest(raw)) {
+          currentRaw = raw;
+          manifestStamp = stamp || "";
+          retryAt = 0;
+        } else {
+          currentRaw = "";
+          manifestStamp = "";
+          retryAt = Date.now() + 1500;
+        }
+      } else if (stamp !== null) {
+        manifestStamp = stamp;
+      }
     }
+
     update();
     const state = lockState();
     syncHomeVisibility(state);
     playOrPause(state);
+    syncTilt(state);
   } catch (e) {
     say("tick", "failed: " + e);
   }
 }
 
-log("DriftLive 1.0.7: start on", device.model, "iOS", device.system);
+log("DriftLive 1.1.0: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
-every(1 / 30, tiltTick);
 onSwitch(state => {
   on = !!state;
-  if (on) { container = null; currentRaw = ""; coverSheetRef = null; coverSheetMethods = null; tick(); }
-  else { clearVisuals(); currentRaw = ""; coverSheetRef = null; coverSheetMethods = null; }
+  coverSheetRef = null;
+  coverSheetMethods = null;
+  lockScreenRef = null;
+  lockScreenMethods = null;
+  reachabilityRef = null;
+  reachabilityMethods = null;
+  sbAppRef = null;
+  sbHasFrontMost = null;
+  manifestStamp = "";
+  asleep = false;
+  retryAt = 0;
+  nextScan = 0;
+  resetHookState();
+  if (on) {
+    container = null;
+    currentRaw = "";
+    tick();
+  } else {
+    clearVisuals(false);
+    currentRaw = "";
+  }
 });

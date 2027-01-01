@@ -28,23 +28,23 @@
   {
    "id": "io.github.justaiden9.driftclips",
    "name": "Drift Clips",
-   "version": "1.0.1",
+   "version": "1.1.0",
    "author": "Aiden",
    "description": "Optional one-shot wake and lock transition videos for Drift wallpapers, played over the Drift live loop when unlocking and locking.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.driftclips-1.0.1.json",
-   "sha256": "07deec5fa9b5185b325c34cfdbaf68a43fb0bae783bfcbf5644d5b6ccbc351b3",
+   "file": "packages/io.github.justaiden9.driftclips-1.1.0.json",
+   "sha256": "705682b7b1d178f3edcd3dd08cab50784bf5804993a51baf1846d024e6c97c71",
    "icon": "icons/io.github.justaiden9.driftclips.png"
   },
   {
    "id": "io.github.justaiden9.drift",
    "name": "Drift",
-   "version": "1.0.8",
+   "version": "1.1.0",
    "author": "Aiden",
    "description": "Live wallpapers from Drift: looping video, interactive HTML pages and layered parallax scenes with gyro tilt on the Lock Screen and Home Screen.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.drift-1.0.8.json",
-   "sha256": "963d8d815bd83715d239195a349f99c75dace9c15c22788da05fd38f0971b3ff",
+   "file": "packages/io.github.justaiden9.drift-1.1.0.json",
+   "sha256": "29425ac56d52a5a89e6c7af3c1fea7ea50d92127c7e810fbb60cf4754a3edd05",
    "icon": "icons/io.github.justaiden9.drift.png"
   },
   {

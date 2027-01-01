@@ -26,11 +26,15 @@ let on = true;
 let container = null;
 let manifest = null;
 let currentRaw = "";
+let manifestStamp = "";
 let retryAt = 0, nextScan = 0;
 let lastState = null;
 let leaveHandled = false;
 let clip = null;
 let pending = null;
+let clipPollToken = 0;
+let clipPollActive = false;
+let clipPollStop = null;
 const said = {};
 
 function say(key, msg) {
@@ -38,6 +42,26 @@ function say(key, msg) {
     said[key] = msg;
     log("DriftClips:", msg);
   }
+}
+
+function screenIsOn() {
+  try {
+    const controllerClass = cls("SBBacklightController");
+    if (!controllerClass) return true;
+    let controller = null;
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance"]) {
+      try {
+        const known = typeof controllerClass.respondsToSelector_ === "function";
+        if (!known || controllerClass.respondsToSelector_(name)) {
+          controller = controllerClass[name]();
+          if (controller) break;
+        }
+      } catch (e) {}
+    }
+    if (!controller) return true;
+    if (controller.respondsToSelector_ && !controller.respondsToSelector_("screenIsOn")) return true;
+    return !!controller.screenIsOn();
+  } catch (e) { return true; }
 }
 
 // ---------------- local helpers (jinsb app process) ----------------
@@ -61,6 +85,25 @@ function sizeOf(path) {
     return a ? Number(a.NSFileSize) || 0 : 0;
   } catch (e) { return 0; }
 }
+function fileStamp(path) {
+  try {
+    const f = fm();
+    if (!f) return null;
+    if (!f.fileExistsAtPath_(path)) return "";
+    const a = f.attributesOfItemAtPath_error_(path, null);
+    if (!a) return null;
+    const size = a.NSFileSize !== undefined && a.NSFileSize !== null ? String(a.NSFileSize) : null;
+    const d = a.NSFileModificationDate;
+    let mtime = null;
+    if (d !== undefined && d !== null) {
+      if (typeof d === "number") mtime = String(d);
+      else if (typeof d.timeIntervalSince1970 === "function") mtime = String(d.timeIntervalSince1970());
+      else mtime = String(d);
+    }
+    if (size !== null && mtime !== null) return mtime + ":" + size;
+    return null;
+  } catch (e) { return null; }
+}
 function readLocalText(path) {
   try {
     const s = cls("NSString").stringWithContentsOfFile_encoding_error_(path, 4, null);
@@ -76,6 +119,12 @@ function readPlist(path) {
 function screenSize() {
   const b = cls("UIScreen").mainScreen().bounds();
   return [b[2], b[3]];
+}
+function setFlexibleMask(view) {
+  try {
+    if (view.respondsToSelector_ && !view.respondsToSelector_("setAutoresizingMask:")) return;
+    if (typeof view.setAutoresizingMask_ === "function") view.setAutoresizingMask_(18);
+  } catch (e) {}
 }
 
 // ---------------- audio session ----------------
@@ -198,10 +247,62 @@ function stageFile(src, dst) {
 }
 
 // ---------------- lock state ----------------
+let coverSheetRef = null;
+let coverSheetMethods = null;
+let lockScreenRef = null;
+let lockScreenMethods = null;
+
+function lockScreenManager() {
+  if (lockScreenRef) return lockScreenRef;
+  try {
+    const managerClass = cls("SBLockScreenManager");
+    if (!managerClass) return null;
+    for (const name of ["sharedInstanceForMainDisplay", "sharedInstance", "sharedInstanceForMainDisplayIfExists", "sharedInstanceIfExists"]) {
+      try {
+        const known = typeof managerClass.respondsToSelector_ === "function";
+        if (!known || managerClass.respondsToSelector_(name)) {
+          const manager = typeof managerClass[name] === "function" ? managerClass[name]() : null;
+          if (manager) { lockScreenRef = manager; return manager; }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+function lockScreenInfo(manager) {
+  if (lockScreenMethods) return lockScreenMethods;
+  const found = {};
+  for (const name of ["isUILocked", "isLockScreenVisible", "coverSheetViewController"]) {
+    try {
+      found[name] = typeof manager.respondsToSelector_ === "function"
+        ? !!manager.respondsToSelector_(name)
+        : typeof manager[name] === "function";
+    } catch (e) { found[name] = false; }
+  }
+  lockScreenMethods = found;
+  return found;
+}
+
+function lockScreenLocked() {
+  const mgr = lockScreenManager();
+  if (!mgr) return null;
+  const has = lockScreenInfo(mgr);
+  let saw = false;
+  let result = false;
+  if (has.isUILocked) {
+    try { saw = true; if (mgr.isUILocked()) result = true; } catch (e) {}
+  }
+  if (!result && has.isLockScreenVisible) {
+    try { saw = true; if (mgr.isLockScreenVisible()) result = true; } catch (e) {}
+  }
+  return saw ? result : null;
+}
+
 function coverSheet() {
   try {
-    const m = cls("SBLockScreenManager").sharedInstance();
-    if (m && m.respondsToSelector_("coverSheetViewController")) {
+    const m = lockScreenManager();
+    if (m && lockScreenInfo(m).coverSheetViewController) {
       const c = m.coverSheetViewController();
       const v = c ? c.viewIfLoaded() : null;
       if (v && String(v.class()) === "CSCoverSheetView") return v;
@@ -209,9 +310,6 @@ function coverSheet() {
   } catch (e) {}
   return views("CSCoverSheetView")[0] || null;
 }
-
-let coverSheetRef = null;
-let coverSheetMethods = null;
 
 function coverSheetManager() {
   if (coverSheetRef) return coverSheetRef;
@@ -249,7 +347,10 @@ function lockState() {
       try { visible = !!manager.isVisible(); } catch (e) { visible = null; }
     }
     if (visible !== null) {
-      if (!visible) return { locked: false, leaving: false };
+      if (!visible) {
+        if (lockScreenLocked() === true) return { locked: true, leaving: false };
+        return { locked: false, leaving: false };
+      }
       let leaving = false;
       try { if (has.isDismissGestureActive && manager.isDismissGestureActive()) leaving = true; } catch (e) {}
       try { if (!leaving && has.dismissingCoverSheet && manager.dismissingCoverSheet()) leaving = true; } catch (e) {}
@@ -258,11 +359,9 @@ function lockState() {
       return { locked: true, leaving: leaving };
     }
   }
-  try {
-    return { locked: !!cls("SBLockScreenManager").sharedInstance().isUILocked(), leaving: false };
-  } catch (e) {
-    return { locked: true, leaving: false };
-  }
+  const fallbackLocked = lockScreenLocked();
+  if (fallbackLocked !== null) return { locked: fallbackLocked, leaving: false };
+  return { locked: true, leaving: false };
 }
 
 // ---------------- manifest and staging ----------------
@@ -313,8 +412,22 @@ function ensureClipStaged(kind) {
 
 function driftOverlay() {
   const host = coverSheet();
-  if (!host) return null;
-  try { return host.viewWithTag_(DRIFT_TAG) || null; } catch (e) { return null; }
+  if (host) {
+    try {
+      const found = host.viewWithTag_(DRIFT_TAG);
+      if (found) return found;
+    } catch (e) {}
+  }
+  try {
+    const pages = views("CSMainPageView") || [];
+    for (let i = 0; i < pages.length; i++) {
+      try {
+        const found = pages[i].viewWithTag_(DRIFT_TAG);
+        if (found) return found;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
 }
 
 // ---------------- one-shot clip player ----------------
@@ -327,21 +440,66 @@ function timeSeconds(value) {
   return 0;
 }
 
+function startClipPoll() {
+  if (clipPollStop || clipPollActive) return;
+  if (typeof after === "function") {
+    clipPollActive = true;
+    const token = ++clipPollToken;
+    function step() {
+      if (!clipPollActive || clipPollToken !== token) return;
+      pollClip();
+      if (clipPollActive && clipPollToken === token && clip) {
+        try { after(0.05, step); } catch (e) { clipPollActive = false; }
+      } else if (clipPollToken === token) {
+        clipPollActive = false;
+      }
+    }
+    try { after(0.05, step); } catch (e) { clipPollActive = false; }
+    return;
+  }
+  const stop = every(0.05, pollClip);
+  clipPollStop = typeof stop === "function" ? stop : (() => {});
+}
+
+function stopClipPoll() {
+  clipPollActive = false;
+  clipPollToken++;
+  if (clipPollStop) {
+    try { clipPollStop(); } catch (e) {}
+    clipPollStop = null;
+  }
+}
+
 function clearClip() {
+  stopClipPoll();
   if (!clip) return;
   const current = clip;
   clip = null;
   try { current.player.pause(); } catch (e) {}
+  try {
+    if (!current.player.respondsToSelector_ || current.player.respondsToSelector_("removeAllItems")) {
+      if (typeof current.player.removeAllItems === "function") current.player.removeAllItems();
+    }
+  } catch (e) {}
+  try {
+    if (!current.player.respondsToSelector_ || current.player.respondsToSelector_("replaceCurrentItemWithPlayerItem:")) {
+      if (typeof current.player.replaceCurrentItemWithPlayerItem_ === "function") {
+        current.player.replaceCurrentItemWithPlayerItem_(null);
+      }
+    }
+  } catch (e) {}
   try { current.box.removeFromSuperview(); } catch (e) {}
   restoreAudioSession();
 }
 
 function insertClipView(host, drift, box) {
-  try { host.insertSubview_aboveSubview_(box, drift); } catch (e) {}
+  const parent = (drift && typeof drift.superview === "function" && drift.superview()) || host;
+  if (!parent) return false;
+  try { parent.insertSubview_aboveSubview_(box, drift); } catch (e) {}
   let attached = false;
   try { attached = !!box.superview(); } catch (e) {}
   if (!attached) {
-    try { host.call("insertSubview:atIndex:", box, 1); } catch (e) {}
+    try { parent.call("insertSubview:atIndex:", box, 1); } catch (e) {}
     try { attached = !!box.superview(); } catch (e) {}
   }
   return attached;
@@ -349,9 +507,7 @@ function insertClipView(host, drift, box) {
 
 function playClip(kind) {
   const host = coverSheet();
-  if (!host) return false;
-  let drift = null;
-  try { drift = host.viewWithTag_(DRIFT_TAG) || null; } catch (e) { drift = null; }
+  const drift = driftOverlay();
   if (!drift) return false;                 // DriftLive is not active
   if (!manifest || !manifest._clips || !manifest._clips[kind]) return false;
   if (!ensureClipStaged(kind)) return false;
@@ -368,6 +524,20 @@ function playClip(kind) {
     player = cls("AVQueuePlayer").alloc().init();
     player.setMuted_(true);
     try { player.setPreventsDisplaySleepDuringVideoPlayback_(false); } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("setAutomaticallyWaitsToMinimizeStalling:")) {
+        if (typeof player.setAutomaticallyWaitsToMinimizeStalling_ === "function") {
+          player.setAutomaticallyWaitsToMinimizeStalling_(false);
+        }
+      }
+    } catch (e) {}
+    try {
+      if (!player.respondsToSelector_ || player.respondsToSelector_("setAllowsExternalPlayback:")) {
+        if (typeof player.setAllowsExternalPlayback_ === "function") {
+          player.setAllowsExternalPlayback_(false);
+        }
+      }
+    } catch (e) {}
     try { player.call("insertItem:afterItem:", item, null); } catch (e) {}
     whenGone(player, "pause", 0);
 
@@ -375,6 +545,7 @@ function playClip(kind) {
     const frame = [0, 0, size[0], size[1]];
     box = cls("UIView").alloc().init();
     box.setFrame_(frame);
+    setFlexibleMask(box);
     box.setTag_(TAG);
     box.setUserInteractionEnabled_(false);
     const layer = cls("AVPlayerLayer").alloc().init();
@@ -393,6 +564,7 @@ function playClip(kind) {
     clip = { kind: kind, box: box, player: player, startedAt: Date.now(), played: false, duration: 0 };
     mixAudioSession();
     try { player.play(); } catch (e) {}
+    startClipPoll();
     say("clips", "playing " + kind + " " + rel);
     return true;
   } catch (e) {
@@ -405,7 +577,7 @@ function playClip(kind) {
 }
 
 function pollClip() {
-  if (!clip) return;
+  if (!clip) { stopClipPoll(); return; }
   const elapsed = Date.now() - clip.startedAt;
   let done = false;
   let rate = 0;
@@ -475,7 +647,6 @@ function watchCoverSheet() {
   const manager = "SBCoverSheetPresentationManager";
   const events = [
     "coverSheetSlidingViewControllerUserDismissGestureBegan:",
-    "coverSheetSlidingViewController:dismissGestureChangedWithProgress:",
     "coverSheetSlidingViewController:prepareForDismissalTransitionForReversingTransition:forUserGesture:",
     "coverSheetSlidingViewController:committingToEndPresented:",
     "coverSheetSlidingViewController:isTransitioning:",
@@ -511,17 +682,23 @@ watchCoverSheet();
 function tick() {
   if (!on) return;
   try {
+    if (!screenIsOn()) {
+      if (clip) pollClip();
+      return;
+    }
     if (!container) {
       if (Date.now() < nextScan) return;
       container = findContainer();
       if (!container) {
         nextScan = Date.now() + 3000;
-        if (currentRaw) { currentRaw = ""; manifest = null; clearClip(); pending = null; }
+        if (currentRaw) { currentRaw = ""; manifestStamp = ""; manifest = null; clearClip(); pending = null; }
         return;
       }
     }
-    const raw = readLocalText(container + "/" + MANIFEST_REL);
-    if (raw === null) {
+    const manifestPath = container + "/" + MANIFEST_REL;
+    const stamp = fileStamp(manifestPath);
+    if (stamp === "") {
+      manifestStamp = "";
       if (currentRaw) {
         currentRaw = "";
         manifest = null;
@@ -529,27 +706,57 @@ function tick() {
         pending = null;
       }
       sync();
-      pollClip();
+      if (clip) pollClip();
       return;
     }
-    if (raw !== currentRaw) {
-      if (Date.now() < retryAt) return;
-      if (loadManifest(raw)) { currentRaw = raw; retryAt = 0; }
-      else { currentRaw = ""; retryAt = Date.now() + 1500; }
+    if (stamp === null || stamp !== manifestStamp || !currentRaw || retryAt > 0) {
+      const raw = readLocalText(manifestPath);
+      if (raw === null) {
+        manifestStamp = "";
+        if (currentRaw) {
+          currentRaw = "";
+          manifest = null;
+          clearClip();
+          pending = null;
+        }
+        sync();
+        if (clip) pollClip();
+        return;
+      }
+      if (raw !== currentRaw) {
+        if (Date.now() < retryAt) return;
+        if (loadManifest(raw)) {
+          currentRaw = raw;
+          manifestStamp = stamp || "";
+          retryAt = 0;
+        } else {
+          currentRaw = "";
+          manifestStamp = "";
+          retryAt = Date.now() + 1500;
+        }
+      } else if (stamp !== null) {
+        manifestStamp = stamp;
+      }
     }
     sync();
-    pollClip();
+    if (clip) pollClip();
   } catch (e) {
     say("tick", "failed: " + e);
   }
 }
 
-log("DriftClips 1.0.0: start on", device.model, "iOS", device.system);
+log("DriftClips 1.1.0: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
-every(0.05, pollClip);
 onSwitch(state => {
   on = !!state;
+  coverSheetRef = null;
+  coverSheetMethods = null;
+  lockScreenRef = null;
+  lockScreenMethods = null;
+  manifestStamp = "";
+  retryAt = 0;
+  nextScan = 0;
   if (on) {
     container = null;
     currentRaw = "";
@@ -557,8 +764,6 @@ onSwitch(state => {
     lastState = null;
     leaveHandled = false;
     pending = null;
-    coverSheetRef = null;
-    coverSheetMethods = null;
     tick();
   } else {
     clearClip();
@@ -567,7 +772,5 @@ onSwitch(state => {
     currentRaw = "";
     lastState = null;
     leaveHandled = false;
-    coverSheetRef = null;
-    coverSheetMethods = null;
   }
 });
