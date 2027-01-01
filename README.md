@@ -47,7 +47,7 @@ Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation 
 
 `source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale inside three rotated depth-band layers. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
-## Bloom for jinsb · 2.1.2 beta
+## Bloom for jinsb · 2.1.3 beta
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 

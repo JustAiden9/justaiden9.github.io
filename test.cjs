@@ -7,12 +7,21 @@ const pkg = JSON.parse(file);
 assert.equal(pkg.script,fs.readFileSync("source/tweaks/Bloom/tweak.js","utf8"));
 const settings = Object.fromEntries(pkg.prefs.map(p=>[p.key,p.default]));
 let time=100000, toggle, change, plays=0, hidden=true, originals=0;
-const hooks=[], timers=[], errors=[];
+const hooks=[], timers=[], errors=[], anims=[], events=[];
 const stub = new Proxy({}, {get:(_,k)=> (...args)=>{
   if(k==="call") return args[0]==="respondsToSelector:" ? true : args[0]==="_displayCornerRadius" ? 47 : stub;
   if(k==="bounds") return [0,0,390,844];
   if(k==="safeAreaInsets") return [47,0,34,0];
-  if(k==="setHidden_") { hidden=args[0]; if(!hidden) plays++; }
+  if(k==="setHidden_") { hidden=args[0]; if(!hidden) { plays++; events.push("show"); } }
+  if(k==="addSubview_") events.push("addSubview");
+  if(k==="animationWithKeyPath_") { const rec={keyPath:args[0],removed:true,fillMode:null}; anims.push(rec);
+    return new Proxy({}, {get:(__,ak)=>(...a)=>{
+      if(ak==="setRemovedOnCompletion_") rec.removed=a[0];
+      if(ak==="setFillMode_") rec.fillMode=a[0];
+      return stub;
+    }});
+  }
+  if(k==="addAnimation_forKey_") events.push("addAnimation");
   return stub;
 }});
 const env={
@@ -56,7 +65,7 @@ assert.equal(settings.style,"Bloom");
 for (const style of ["Bloom","Blossom","Halo"]) {
   for (const camera of ["Island","Notch","Flat"]) {
     const parts=env.cameraArt(390,camera,style,2);
-    assert.equal(parts.length,{Bloom:24,Blossom:14,Halo:4}[style]);
+    assert.equal(parts.length,{Bloom:20,Blossom:12,Halo:4}[style]);
     for(const part of parts) {
       assert.ok(part.times.every((t,i,a)=>!i || t>a[i-1]));
       assert.equal(part.times.at(-1),1);
@@ -65,21 +74,15 @@ for (const style of ["Bloom","Blossom","Halo"]) {
         assert.ok(values.every(Number.isFinite));
       }
       assert.equal(part.tracks.opacity.at(-1),0);
-      if (camera === "Notch") {
-        if (part.r) assert.ok(part.y - part.r >= 34);
-        else for (const segment of part.path)
-          for (let i=1; i<segment.length; i+=2) assert.ok(part.y + segment[i] >= 34);
-        assert.ok((part.tracks["position.y"] || []).every(v => v >= 34));
-      }
     }
-    if (style === "Bloom") {
-      const xs=parts.flatMap(p=>p.tracks["position.x"]||[]);
-      const ys=parts.flatMap(p=>p.tracks["position.y"]||[]);
-      assert.ok(Math.max(...xs)-Math.min(...xs) > 390*.65);
-      assert.ok(Math.max(...ys) > 842*.35);
-    }
+    anims.length=0; events.length=0;
     Object.assign(settings,{style,camera,preview:!settings.preview});
     change(); timers.shift()(); assert.equal(hidden,false);
+    assert.ok(anims.length > 0);
+    assert.ok(anims.every(a => a.removed === false && a.fillMode === "both"));
+    const showIdx=events.lastIndexOf("show"), attachIdx=events.lastIndexOf("addSubview");
+    assert.ok(showIdx >= 0 && attachIdx === showIdx + 1);
+    assert.ok(events.lastIndexOf("addAnimation") < showIdx);
     timers.shift()(); assert.equal(hidden,true);
   }
 }

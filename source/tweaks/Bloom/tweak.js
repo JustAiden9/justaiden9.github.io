@@ -28,14 +28,9 @@ function lightPaths(w, h, radius, notch, style, weight) {
 
 // Shapes use local coordinates around their own animation pivot.
 // The browser preview and native layers consume the same keyframes.
-function cameraArt(w, format, style, weight, safeTop, height) {
+function cameraArt(w, format, style, weight) {
   const cx = w/2, island = format === "Island", flat = format === "Flat";
-  const h = height || w * 2.16;
   const base = flat ? 0 : island ? 48 : 33;
-  // Keep camera-anchored artwork below the physical cutout. Native passes the
-  // display's top safe-area inset so wider sensors clear the artwork too.
-  const top = flat ? 0 : Math.max(base, Number(safeTop) || 0) + 3;
-  const unit = Math.max(.85, Math.min(1.45, w/390));
   const span = Math.min(w*.245, island ? 63 : 80);
   const items = [];
   function add(x,y,delay,alpha,shade,tracks,shape) {
@@ -44,64 +39,53 @@ function cameraArt(w, format, style, weight, safeTop, height) {
     items.push({x,y,times,tracks,shade,...shape});
   }
   if (style === "Bloom") {
-    // Two staggered clusters bloom out of the camera and spread over the
-    // display, with larger dimmer discs floating behind the brighter ones.
-    const reach = Math.min(w*.46, h*.72);
-    const fall = Math.max(6, (h-top)*.018);
-    const origin = Math.min(52*unit, w*.14);
+    // Two staggered clusters. The larger, dimmer discs travel behind
+    // the brighter ones. Each returns beneath the camera before fading.
     const seeds = [
       // lateral position, radius, drop, drift, delay, tint level
       [.89,20,23, 9,.03,0],[.55,19,31,-5,.07,0],[.24,15,19,-7,.17,1],
       [.73,17,26, 5,.12,1],[.99,12,15, 8,.13,2],[.41,16,21, 8,.21,2],
       [.65,14,35,-6,.22,1],[.82,12,20,-8,.28,3],[.12,12,14,-6,.26,2],
-      [.51,10,29, 5,.31,3],[.34,18,24,-4,.09,1],[.92,15,32, 7,.19,2]
+      [.51,10,29, 5,.31,3]
     ];
     for (const sign of [-1,1]) {
       seeds.forEach(([u,r,dy,dx,t,s],i)=>{
-        const delay=t+(sign===1 ? .016 : 0), radius=r*unit;
-        const target=u*reach+dx*1.2*unit, start=Math.min(target,origin);
-        const startY=top+radius+3+(i%4)*2;
-        const travel=Math.max(radius*2,(dy+sign*(i%3))*fall);
-        add(cx+sign*start,startY,delay,[.58,.74,.82,.68][s],s,{
+        const delay=t+(sign===1 ? .016 : 0);
+        add(cx+sign*u*span,base-9,delay,[.38,.56,.62,.51][s],s,{
           "transform.scale":[.06,.06,.81,1,.86,.12,.06],
-          "position.y":[0,0,.26,.54,.8,1,1].map(v=>startY+v*travel),
-          "position.x":[0,0,.28,.58,.84,1,1].map(v=>cx+sign*(start+(target-start)*v))
-        },{r:radius});
+          "position.y":[0,0,.63,1,.71,0,0].map(v=>base-9+v*(dy+sign*(i%3))),
+          "position.x":[0,0,.46,1,1.34,1.55,1.55].map(v=>cx+sign*(u*span+dx*v))
+        },{r});
       });
     }
   } else if (style === "Blossom") {
-    // Three alternating fans of pointed petals unfurl from the camera and
-    // cover the upper display, with drifting points of light around them.
-    const reach = Math.min(w*.64, h*.46);
+    // Three alternating fans of pointed petals. Each fan unfurls from
+    // a single pivot and the fine outlines draw themselves on.
     for (let row=0; row<3; row++) {
-      const path=[], n=9-row*2, length=reach-row*reach*.24;
-      const pw=14*unit, step=.26+.07*row;
+      const path=[], n=9-row*2, length=78-row*17;
       for(let i=0;i<n;i++){
-        const angle=(i-(n-1)/2)*step;
+        const angle=(i-(n-1)/2)*.35;
         const point=(x,y)=>[x*Math.cos(angle)+y*Math.sin(angle),y*Math.cos(angle)-x*Math.sin(angle)];
-        const tip=length*(1-.14*Math.abs(Math.sin(angle)));
+        const tip=length*(1-.13*Math.abs(Math.sin(angle)));
         if(!i) path.push([0,0]);
-        path.push([...point(-pw*.86,tip*.35),...point(-pw,tip*.67),...point(0,tip)],
-                  [...point(pw,tip*.67),...point(pw*.86,tip*.35),0,0]);
+        path.push([...point(-12,tip*.35),...point(-14,tip*.67),...point(0,tip)],
+                  [...point(14,tip*.67),...point(12,tip*.35),0,0]);
       }
-      add(cx,top,.02+row*.091,.87,1+row,{
+      add(cx,base-3,.02+row*.091,.87,1+row,{
         "transform.scale":[.02,.02,.56,1.05,1,.45,.02],
         "transform.rotation.z":[-.26,-.26,-.13,0,.055,.18,.18].map(v=>row===1?-v:v),
         strokeEnd:[0,0,.48,1,1,1,1]
       },{path,width:weight*.55,fill:.045+row*.026});
     }
-    for(let i=0;i<11;i++){
-      const angle=(i-5)*.255;
-      const distance=reach*(.62+.17*(i%3));
-      const x=cx+Math.sin(angle)*distance, y=top+Math.cos(angle)*distance;
-      const radius=(i%3===0?3.2:i%3===1?2.4:1.8)*unit;
+    for(let i=0;i<9;i++){
+      const angle=(i-4)*.325;
+      const distance=82+9*(i%2), x=cx+Math.sin(angle)*distance, y=base+Math.cos(angle)*distance;
       add(x,y,.2+.026*(i%5),.94,3,{
         "transform.scale":[0,0,1,.54,.82,0,0],
-        "position.y":[-22,-22,-11,0,6,13,13].map(d=>d*unit+y)
-      },{r:radius});
+        "position.y":[-18,-18,-9,0,4,10,10].map(d=>d+y)
+      },{r:i%2?1.4:2.1});
     }
   } else if (style === "Halo") {
-    const drop = format === "Notch" ? base : 0;
     for(const sign of [-1,1]) {
       const side=w/2-4;
       const path = island
@@ -109,7 +93,7 @@ function cameraArt(w, format, style, weight, safeTop, height) {
         : [[0,base+3],[sign*(span-18),base+3],
           [sign*(span+5),base+3,sign*(span-5),4,sign*(span+14),4],
           [sign*(side-43),4],[sign*(side-18),4,sign*side,22,sign*side,47],[sign*side,92]];
-      for(let n=0;n<2;n++) add(cx,drop,.015+n*.19,n?.55:1,n?1:3,{
+      for(let n=0;n<2;n++) add(cx,0,.015+n*.19,n?.55:1,n?1:3,{
         strokeStart:[0,0,0,.18,.63,1,1],strokeEnd:[0,0,.34,.8,1,1,1]
       },{path,width:weight*(n?3.3:1.5),fill:0});
     }
@@ -166,6 +150,7 @@ function installBloom() {
     const code = parseInt(/^[\da-f]{6}$/i.test(hex) ? hex : "63EAFF",16);
     const tint = cls("UIColor").colorWithRed_green_blue_alpha_(
       (code >> 16)/255, ((code >> 8)&255)/255, (code&255)/255, 1);
+    const tintCG = tint.CGColor();
     const root = cls("UIView").alloc().initWithFrame_(rect);
     current = root;
     root.setUserInteractionEnabled_(false);
@@ -175,6 +160,10 @@ function installBloom() {
       motion.setRepeatCount_(repeats ? count : 1);
       motion.setKeyTimes_(times);
       motion.setValues_(values);
+      // Keep animations on detached layers across jinsb bridge runloop turns
+      // until root enters the visible window, then start all layers in sync.
+      motion.setRemovedOnCompletion_(false);
+      motion.setFillMode_("both");
       layer.addAnimation_forKey_(motion, property);
     }
     if (locked && pref("dim")) {
@@ -188,23 +177,21 @@ function installBloom() {
     let format = pref("camera");
     if (!["Notch","Island","Flat"].includes(format))
       format = w>=500 || w>h ? "Flat" : notch ? "Notch" : "Island";
-    const artwork = cameraArt(w,format,style,weight,inset,h);
+    const artwork = cameraArt(w,format,style,weight);
     if (artwork.length) {
       const palette = [0,1,2,3].map(level=>
         cls("UIColor").colorWithRed_green_blue_alpha_(...pigment(code,level),1));
+      const paletteCG = palette.map(c => c.CGColor());
       for (const art of artwork) {
         const layer = cls("CAShapeLayer").layer();
         layer.setPosition_([art.x,art.y]);
         const color = palette[art.shade];
+        const colorCG = paletteCG[art.shade];
         if (art.r) {
           const r = art.r;
           layer.setBounds_([0,0,2*r,2*r]);
           layer.setCornerRadius_(r);
-          layer.setBackgroundColor_(color.CGColor());
-          layer.setShadowColor_(tint.CGColor());
-          layer.setShadowOffset_([0,0]);
-          layer.setShadowRadius_(6);
-          layer.setShadowOpacity_(.55);
+          layer.setBackgroundColor_(colorCG);
         } else {
           const curve = cls("UIBezierPath").bezierPath();
           curve.moveToPoint_(art.path[0]);
@@ -212,15 +199,14 @@ function installBloom() {
             if (p.length===2) curve.addLineToPoint_(p);
             else curve.addCurveToPoint_controlPoint1_controlPoint2_(p.slice(4),p.slice(0,2),p.slice(2,4));
           }
-          const half = Math.max(140, h * .46);
-          layer.setBounds_([-w/2,-half,w,half*2]);
+          layer.setBounds_([-w/2,-115,w,230]);
           layer.setPath_(curve.CGPath());
           const fill = color.colorWithAlphaComponent_(art.fill);
           layer.setFillColor_(fill.CGColor());
-          layer.setStrokeColor_(color.CGColor());
+          layer.setStrokeColor_(colorCG);
           layer.setLineWidth_(art.width);
           layer.setLineCap_("round");
-          layer.setShadowColor_(tint.CGColor());
+          layer.setShadowColor_(tintCG);
           layer.setShadowOffset_([0,0]);
           layer.setShadowRadius_(style==="Halo"?5:2);
           layer.setShadowOpacity_(.85);
@@ -243,10 +229,10 @@ function installBloom() {
       line.setFrame_(rect);
       line.setPath_(curve.CGPath());
       line.setFillColor_(null);
-      line.setStrokeColor_(tint.CGColor());
+      line.setStrokeColor_(tintCG);
       line.setLineWidth_(p.width);
       line.setLineCap_("round");
-      line.setShadowColor_(tint.CGColor());
+      line.setShadowColor_(tintCG);
       line.setShadowOffset_([0,0]);
       line.setShadowRadius_(5);
       line.setShadowOpacity_(.95);
@@ -258,8 +244,8 @@ function installBloom() {
         animate(line,"strokeEnd",p.times,p.end,true);
       }
     }
-    win.addSubview_(root);
     win.setHidden_(false);
+    win.addSubview_(root);
     after(seconds*count+.15, () => { if (generation === token) dismiss(); });
   }
   function queue(source, delay) {
