@@ -47,7 +47,7 @@ Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation 
 
 `source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale inside three rotated depth-band layers. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
-## Bloom for jinsb · 2.1.3 beta
+## Bloom for jinsb · 2.2.0 beta
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 
@@ -62,7 +62,7 @@ Already on 2.0? Refresh Sources, update Bloom, restart jinsb and inject again. E
 
 1. Remove or disable the old Bloom 1.0. Add or refresh https://justaiden9.github.io/ in [jinsb](https://github.com/34306/jinsb) under Sources.
 2. Get Bloom by Aiden (io.github.justaiden9.bloom). Enable it, close and reopen jinsb, then tap Inject.
-3. Flip **Flip to test animation** either way. Choose Bloom, Blossom, Halo, Trace, Pulse or Echo and adjust color, time and passes. Line width applies to stroked shapes.
+3. Flip **Flip to test animation** either way. Choose Bloom, Blossom, Halo, Trace, Pulse or Echo and adjust color (including **App Icon** to match the notifying app), time, passes and **Black lock screen**. Line width applies to stroked shapes.
 4. Test a new banner while unlocked and a new alert while locked. Check the jinsb log for the banner and list registration flags. Enable **Log animation triggers** to see which event ran. No message text is read.
 
 ### Verification and limits
