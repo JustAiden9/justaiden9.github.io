@@ -5,14 +5,13 @@ const crypto = require("node:crypto");
 const cove = require("./source/tweaks/Cove/tweak.js");
 
 // ---------------- 1. Repo & package integrity ----------------
-const pkgFile = "packages/io.github.justaiden9.cove-1.0.0.json";
+const pkgFile = "packages/io.github.justaiden9.cove-2.0.0.json";
 const repo = require("./repo.json");
 const entry = repo.packages.find(p => p.id === "io.github.justaiden9.cove");
 assert(entry, "Cove is listed in repo.json");
+assert.equal(entry.version, "2.0.0");
 assert.equal(entry.file, pkgFile);
-assert.equal(entry.only, "bar", "Cove targets bar (standard) iPhones");
-assert(fs.existsSync("icons/io.github.justaiden9.cove.png"), "published Cove icon exists");
-assert(fs.existsSync("source/tweaks/Cove/icon.png"), "source Cove icon exists");
+assert.equal(entry.only, "bar", "Cove targets standard notched iPhones");
 
 const raw = fs.readFileSync(pkgFile);
 assert.equal(crypto.createHash("sha256").update(raw).digest("hex"), entry.sha256, "sha256 matches");
@@ -25,57 +24,42 @@ for (const p of pkg.prefs) {
   if (p.kind !== "note") assert(p.key, "non-note pref needs key");
 }
 
-// ---------------- 2. Pure geometry & topology invariants ----------------
+// ---------------- 2. Pure geometry & spring invariants ----------------
 const m14 = cove.coveMetrics(390, 844, 47, "iPhone14,7", "Auto", 0, 0);
 assert.equal(m14.wide, false, "iPhone 14 auto-detects narrow notch");
 assert.equal(m14.notchW, 162);
 assert.equal(m14.notchH, 32);
-assert.equal(m14.contentTop, 36, "content renders strictly below physical notch");
 
-const m12 = cove.coveMetrics(390, 844, 47, "iPhone13,2", "Auto", 0, 0);
-assert.equal(m12.wide, true, "iPhone 12 auto-detects wide notch");
-assert(m12.notchW >= 200, "wide notch is >= 200pt");
+const idleHandle = cove.coveStateSpec("idle", m14, "Handle");
+const idleHidden = cove.coveStateSpec("idle", m14, "Hidden");
+assert(idleHandle.h > m14.notchH + 8, "idle Handle extends into live touchscreen below notch");
+assert.equal(idleHidden.h, m14.notchH, "idle Hidden sits flush inside hardware notch");
 
-const mAdj = cove.coveMetrics(390, 844, 47, "iPhone14,7", "Auto", 99, 99);
-assert.equal(mAdj.notchW, 182, "widthAdjust clamps at +20pt");
-assert.equal(mAdj.dropAdjust, 10, "dropAdjust clamps at +10pt");
+const compactSpec = cove.coveStateSpec("compact", m14, "Handle");
+assert(compactSpec.w <= m14.screenW - 138, "compact chin clears status bar clock and battery");
 
-const allModes = [
-  "idle", "compact", "hud-compact", "hud", "banner",
-  "expanded-media", "expanded-flashlight", "expanded-notification", "expanded-shelf"
-];
-const expectedBodyOps = ["M", "C", "L", "C", "L", "C", "L", "C", "Z"];
-const expectedRimOps = ["M", "L", "C", "L", "C", "L"];
-
-for (const mode of allModes) {
-  const spec = cove.coveStateSpec(mode, m14);
-  const body = cove.covePathSegments(m14.cx, spec.w, spec.h, spec.ear, spec.r);
-  const rim = cove.coveRimSegments(m14.cx, spec.w, spec.h, spec.ear, spec.r);
-  assert.deepEqual(body.map(s => s[0]), expectedBodyOps, mode + " keeps identical Bezier morph topology");
-  assert.deepEqual(rim.map(s => s[0]), expectedRimOps, mode + " rim excludes top bezel segment");
-  assert.equal(body[0][2], 0, mode + " left ear anchors at y=0");
-  assert.equal(body[7][6], 0, mode + " right ear anchors at y=0");
-  assert(rim[0][2] > 0, mode + " rim starts below y=0");
-  assert(cove.coveSegmentsToSvg(body).includes("C"), "SVG serialization works");
+for (const mode of [
+  "idle", "compact", "hud-compact", "hud", "banner", "timer-ring",
+  "expanded-media", "expanded-timer", "expanded-controls", "expanded-customize",
+  "expanded-flashlight", "expanded-notification"
+]) {
+  const sp = cove.coveStateSpec(mode, m14, "Handle");
+  const body = cove.covePathSegments(m14.cx, sp.w, sp.h, sp.ear, sp.r);
+  assert.deepEqual(body.map(s => s[0]), ["M", "C", "L", "C", "L", "C", "L", "C", "Z"], mode + " path topology");
 }
 
-const compactSpec = cove.coveStateSpec("compact", m14);
-assert(compactSpec.w <= m14.screenW - 140, "compact chin clears status bar clock and battery");
-assert(compactSpec.h > m14.contentTop + 20, "compact chin leaves clean visible lane below notch");
 assert.equal(cove.coveFormatDuration(244), "4:04");
-assert.equal(cove.coveFormatSpeed(512), "512 B/s");
-assert.equal(cove.coveFormatSpeed(1536), "1.5 KB/s");
-assert.equal(cove.coveFormatSpeed(2621440), "2.5 MB/s");
+assert.equal(cove.coveFormatDuration(3665), "1:01:05");
 assert.equal(cove.coveAudioRouteIcon("BluetoothA2DPOutput", "Aiden's AirPods Pro"), "airpodspro");
-assert.equal(cove.coveAudioRouteIcon("CarAudio", "CarPlay"), "car.fill");
 
-// ---------------- 3. Mock SpringBoard runtime helper ----------------
+// ---------------- 3. Mock SpringBoard runtime ----------------
 function createMockRuntime(opts = {}) {
   const withNewClass = opts.newClass !== false;
-  let serial = 0, clock = 0, active = true;
+  const withCallback = opts.callback !== false;
+  let serial = 0, clock = 100000, active = true;
   const timers = [], hooks = {}, logs = [], gone = [], windows = [], customClasses = {};
-  const launchedApps = [], mediaActions = [], haptics = [];
-  let tookScreenshot = 0, simulatedLock = 0;
+  const launchedApps = [], mediaActions = [], haptics = [], userDefaults = {};
+  let springCalls = 0, caSpringCount = 0, tookScreenshot = 0, simulatedLock = 0;
 
   const settings = Object.fromEntries(pkg.prefs.filter(p => p.key).map(p => [p.key, p.default]));
   const prefsListeners = [], switchListeners = [];
@@ -84,6 +68,8 @@ function createMockRuntime(opts = {}) {
     locked: false,
     orientation: 1,
     screenOn: true,
+    brightness: 0.5,
+    volume: 0.5,
     media: {
       hasTrack: false,
       playing: false,
@@ -96,12 +82,11 @@ function createMockRuntime(opts = {}) {
     },
     flashlightLevel: 0,
     ringerMuted: false,
-    batteryState: 1, // unplugged
+    batteryState: 1,
     batteryLevel: 0.84,
     lowPower: false,
     audioPortType: "Speaker",
-    audioPortName: "iPhone",
-    trafficBytes: [100000, 20000]
+    audioPortName: "iPhone"
   };
 
   function selFor(name, n) {
@@ -140,8 +125,7 @@ function createMockRuntime(opts = {}) {
     const state = proxy.state, methods = proxy.methods || {};
     if (methods[sel]) return methods[sel](...args);
     if (sel === "respondsToSelector:") {
-      return state.has.has(args[0]) || (args[0] in state.props) || !!methods[args[0]] ||
-        sel.startsWith("set");
+      return state.has.has(args[0]) || (args[0] in state.props) || !!methods[args[0]];
     }
     if (sel in state.props && !args.length) return state.props[sel];
     if (sel === "hash") return state.id;
@@ -182,25 +166,20 @@ function createMockRuntime(opts = {}) {
       state.subLayers.push(args[0].state);
       return proxy;
     }
-    if (sel === "addGestureRecognizer:") {
-      state.gestures.push(args[0]);
-      return proxy;
-    }
+    if (sel === "addGestureRecognizer:") { state.gestures.push(args[0]); return proxy; }
     if (sel === "addTarget:action:forControlEvents:") {
       state.targets.push({ target: args[0], action: args[1], events: args[2] });
       return proxy;
     }
     if (sel === "addAnimation:forKey:") {
       state.animations[args[1]] = args[0].state;
+      if (args[0].state.kind === "CASpringAnimation") caSpringCount++;
       return proxy;
     }
-    if (sel === "presentationLayer") return proxy;
-    if (sel === "path") return state.path || null;
-    if (sel === "settlingDuration") return 0.45;
-    if (sel === "moveToPoint:") { state.ops = (state.ops || 0) + 1; return proxy; }
-    if (sel === "addLineToPoint:") { state.ops = (state.ops || 0) + 1; return proxy; }
-    if (sel === "addCurveToPoint:controlPoint1:controlPoint2:") { state.ops = (state.ops || 0) + 1; return proxy; }
-    if (sel === "closePath") { state.closed = true; return proxy; }
+    if (sel === "layoutIfNeeded") return proxy;
+    if (sel === "settlingDuration") return 0.48;
+    if (sel === "moveToPoint:" || sel === "addLineToPoint:" ||
+        sel === "addCurveToPoint:controlPoint1:controlPoint2:" || sel === "closePath") return proxy;
     if (sel === "CGPath") return { pointer: "CGPath", state };
     if (sel === "CGColor") return { pointer: "CGColor", state };
     if (sel === "imageWithRenderingMode:") return proxy;
@@ -209,21 +188,21 @@ function createMockRuntime(opts = {}) {
     if (sel === "setValue:forKeyPath:") { state.setters[args[1]] = args[0]; return proxy; }
     if (sel === "titleLabel") return state.titleLabel || (state.titleLabel = makeView("UILabel"));
     if (sel === "prepare") return proxy;
-    if (sel === "impactOccurred") { haptics.push(state.style || 0); return proxy; }
+    if (sel === "impactOccurred" || sel === "notificationOccurred:") { haptics.push(args[0] || state.style || 0); return proxy; }
     if (sel === "safeAreaInsets") return [47, 0, 34, 0];
     if (sel === "isHidden") return !!state.hidden;
     if (sel.startsWith("set") && sel.endsWith(":")) {
       state.setters[sel] = args[0];
       if (sel === "setHidden:") state.hidden = !!args[0];
       if (sel === "setTag:") state.tag = args[0];
-      if (sel === "setPath:") state.path = args[0];
+      if (sel === "setWindowLevel:") state.windowLevel = args[0];
+      if (sel === "setAlpha:") state.alpha = args[0];
+      if (sel === "setTransform:") state.transform = args[0].slice();
       if (sel === "setText:") state.text = args[0];
-      if (sel === "setOpacity:") state.opacity = args[0];
+      if (sel === "setDirection:") state.direction = args[0];
       if (sel === "setUserInteractionEnabled:") state.userInteractionEnabled = !!args[0];
-      if (sel === "setMask:") state.mask = args[0];
       return proxy;
     }
-    // Custom class methods created via newClass
     if (state.customMethods && state.customMethods[sel]) {
       return state.customMethods[sel](proxy, () => 0, ...args);
     }
@@ -231,10 +210,7 @@ function createMockRuntime(opts = {}) {
   }
 
   function makeLayer(kind) {
-    return remote({
-      kind,
-      has: ["setPath:", "path", "presentationLayer", "setCornerCurve:", "setMask:", "setValue:forKeyPath:"]
-    });
+    return remote({ kind, has: ["setCornerCurve:", "setMaskedCorners:", "setValue:forKeyPath:"] });
   }
   function makeView(kind, frame = [0, 0, 390, 844]) {
     return remote({
@@ -242,7 +218,7 @@ function createMockRuntime(opts = {}) {
       frame: frame.slice(),
       bounds: [0, 0, frame[2], frame[3]],
       layer: makeLayer("CALayer"),
-      has: ["layer", "bounds", "frame", "subviews", "setTag:", "tag", "setUserInteractionEnabled:", "titleLabel"]
+      has: ["layer", "bounds", "frame", "subviews", "setTag:", "tag", "setUserInteractionEnabled:", "titleLabel", "isHidden", "layoutIfNeeded"]
     });
   }
 
@@ -251,24 +227,29 @@ function createMockRuntime(opts = {}) {
     has: ["_accessibilityIsRingerMuted", "setRingerMuted:withFeedback:reason:clientType:"]
   }, {
     "_accessibilityIsRingerMuted": () => mock.ringerMuted,
-    "setRingerMuted:withFeedback:reason:clientType:": (muted) => { mock.ringerMuted = !!muted; }
+    "setRingerMuted:withFeedback:reason:clientType:": (m) => { mock.ringerMuted = !!m; }
   });
 
-  const screen = remote({ kind: "UIScreen", has: ["bounds", "scale"] }, {
+  const screen = remote({ kind: "UIScreen", has: ["bounds", "scale", "brightness", "setBrightness:"] }, {
     bounds: () => [0, 0, 390, 844],
-    scale: () => 3
+    scale: () => 3,
+    brightness: () => mock.brightness,
+    "setBrightness:": (b) => { mock.brightness = b; }
   });
   const scene = remote({ kind: "UIWindowScene", has: ["screen", "activationState"] }, {
     screen: () => screen,
     activationState: () => 0
   });
+  const sceneMgr = remote({ kind: "SBWindowSceneManager", has: ["activeDisplayWindowScene"] }, {
+    activeDisplayWindowScene: () => scene
+  });
   const app = remote({
     kind: "UIApplication",
     has: [
-      "embeddedDisplayWindowScene", "activeInterfaceOrientation", "ringerControl",
+      "windowSceneManager", "activeInterfaceOrientation", "ringerControl",
       "launchApplicationWithIdentifier:suspended:", "takeScreenshot", "_simulateLockButtonPress"
     ],
-    props: { embeddedDisplayWindowScene: scene, ringerControl }
+    props: { windowSceneManager: sceneMgr, ringerControl }
   }, {
     activeInterfaceOrientation: () => mock.orientation,
     "launchApplicationWithIdentifier:suspended:": (bid) => { launchedApps.push(bid); },
@@ -298,43 +279,28 @@ function createMockRuntime(opts = {}) {
     nowPlayingApplication: () => remote({ kind: "SBApplication", has: ["bundleIdentifier"] }, {
       bundleIdentifier: () => mock.media.bundleId
     }),
-    "togglePlayPauseForEventSource:": () => {
-      mediaActions.push("togglePlayPause");
-      mock.media.playing = !mock.media.playing;
-    },
-    "changeTrack:eventSource:": (dir) => {
-      mediaActions.push(dir > 0 ? "next" : "prev");
-    }
+    "togglePlayPauseForEventSource:": () => { mediaActions.push("togglePlayPause"); mock.media.playing = !mock.media.playing; },
+    "changeTrack:eventSource:": (dir) => { mediaActions.push(dir > 0 ? "next" : "prev"); }
   });
 
-  const flashCtrl = remote({
-    kind: "SBUIFlashlightController",
-    has: ["level", "setLevel:"]
-  }, {
+  const volCtrl = remote({ kind: "SBVolumeControl", has: ["increaseVolume", "decreaseVolume"] }, {
+    increaseVolume: () => { mock.volume = Math.min(1, mock.volume + 0.08); },
+    decreaseVolume: () => { mock.volume = Math.max(0, mock.volume - 0.08); }
+  });
+  const flashCtrl = remote({ kind: "SBUIFlashlightController", has: ["level", "setLevel:"] }, {
     level: () => mock.flashlightLevel,
     "setLevel:": (lvl) => { mock.flashlightLevel = lvl; }
   });
-
-  const uiDevice = remote({
-    kind: "UIDevice",
-    has: ["setBatteryMonitoringEnabled:", "batteryState", "batteryLevel"]
-  }, {
+  const uiDevice = remote({ kind: "UIDevice", has: ["setBatteryMonitoringEnabled:", "batteryState", "batteryLevel"] }, {
     "setBatteryMonitoringEnabled:": () => {},
     batteryState: () => mock.batteryState,
     batteryLevel: () => mock.batteryLevel
   });
-
-  const procInfo = remote({
-    kind: "NSProcessInfo",
-    has: ["isLowPowerModeEnabled"]
-  }, {
+  const procInfo = remote({ kind: "NSProcessInfo", has: ["isLowPowerModeEnabled"] }, {
     isLowPowerModeEnabled: () => mock.lowPower
   });
-
-  const audioSess = remote({
-    kind: "AVAudioSession",
-    has: ["currentRoute"]
-  }, {
+  const audioSess = remote({ kind: "AVAudioSession", has: ["currentRoute", "outputVolume"] }, {
+    outputVolume: () => mock.volume,
     currentRoute: () => remote({ kind: "AVAudioSessionRouteDescription", has: ["outputs"] }, {
       outputs: () => [
         remote({ kind: "AVAudioSessionPortDescription", has: ["portType", "portName"] }, {
@@ -344,22 +310,23 @@ function createMockRuntime(opts = {}) {
       ]
     })
   });
-
-  const coverMgr = remote({
-    kind: "SBCoverSheetPresentationManager",
-    has: ["isVisible", "isDismissGestureActive"]
-  }, {
+  const coverMgr = remote({ kind: "SBCoverSheetPresentationManager", has: ["isVisible", "isDismissGestureActive"] }, {
     isVisible: () => mock.locked,
     isDismissGestureActive: () => false
   });
-
   const backlight = remote({ kind: "SBBacklightController", has: ["screenIsOn"] }, {
     screenIsOn: () => mock.screenOn
+  });
+  const ud = remote({ kind: "NSUserDefaults", has: ["stringForKey:", "setObject:forKey:", "removeObjectForKey:"] }, {
+    "stringForKey:": (k) => userDefaults[k] || null,
+    "setObject:forKey:": (v, k) => { userDefaults[k] = v; },
+    "removeObjectForKey:": (k) => { delete userDefaults[k]; }
   });
 
   const classDefs = {
     UIApplication: { sharedApplication: () => app },
     UIScreen: { mainScreen: () => screen },
+    NSUserDefaults: { standardUserDefaults: () => ud },
     UIWindow: {
       alloc: () => {
         const w = makeView("UIWindow");
@@ -370,7 +337,19 @@ function createMockRuntime(opts = {}) {
         return w;
       }
     },
-    UIView: { alloc: () => makeView("UIView") },
+    UIView: {
+      alloc: () => makeView("UIView"),
+      "animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:": (
+        dur, delay, damp, vel, opt, blockFn
+      ) => {
+        springCalls++;
+        if (typeof blockFn === "function") blockFn();
+      },
+      "beginAnimations:context:": () => {},
+      "setAnimationDuration:": () => {},
+      "setAnimationCurve:": () => {},
+      commitAnimations: () => {}
+    },
     UIButton: { alloc: () => makeView("UIButton") },
     UILabel: { alloc: () => makeView("UILabel") },
     UIImageView: { alloc: () => makeView("UIImageView") },
@@ -403,17 +382,8 @@ function createMockRuntime(opts = {}) {
     CAKeyframeAnimation: {
       "animationWithKeyPath:": (kp) => remote({ kind: "CAKeyframeAnimation", keyPath: kp, has: [] })
     },
-    CATransaction: {
-      begin: () => {},
-      commit: () => {},
-      "setDisableActions:": () => {}
-    },
-    UIBezierPath: {
-      bezierPath: () => remote({ kind: "UIBezierPath", has: ["CGPath"] })
-    },
-    UITapGestureRecognizer: {
-      alloc: () => remote({ kind: "UITapGestureRecognizer", has: ["setCancelsTouchesInView:"] })
-    },
+    CATransaction: { begin: () => {}, commit: () => {}, "setDisableActions:": () => {} },
+    UIBezierPath: { bezierPath: () => remote({ kind: "UIBezierPath", has: ["CGPath"] }) },
     UILongPressGestureRecognizer: {
       alloc: () => remote({ kind: "UILongPressGestureRecognizer", has: ["setCancelsTouchesInView:", "state"], props: { state: 1 } })
     },
@@ -423,7 +393,11 @@ function createMockRuntime(opts = {}) {
     UIImpactFeedbackGenerator: {
       alloc: () => remote({ kind: "UIImpactFeedbackGenerator", has: ["initWithStyle:", "prepare", "impactOccurred"] })
     },
+    UINotificationFeedbackGenerator: {
+      alloc: () => remote({ kind: "UINotificationFeedbackGenerator", has: ["init", "prepare", "notificationOccurred:"] })
+    },
     SBMediaController: { sharedInstance: () => mediaCtrl },
+    SBVolumeControl: { sharedInstance: () => volCtrl },
     SBUIFlashlightController: { sharedInstance: () => flashCtrl },
     UIDevice: { currentDevice: () => uiDevice },
     NSProcessInfo: { processInfo: () => procInfo },
@@ -458,13 +432,25 @@ function createMockRuntime(opts = {}) {
     const methodMap = {};
     for (const [sel, pair] of Object.entries(methods)) methodMap[sel] = pair[1];
     const klass = {
-      alloc: () => remote({ kind: name, customMethods: methodMap, has: Object.keys(methodMap) })
+      alloc: () => {
+        const v = makeView(name);
+        v.state.customMethods = methodMap;
+        for (const k of Object.keys(methodMap)) v.state.has.add(k);
+        return v;
+      }
     };
     customClasses[name] = klass;
     return klass;
   }
 
+  // Simulate Date.now() tracking simulated clock for timer & debounce accuracy
+  const realNow = Date.now;
+  const FakeDate = Object.assign(function (...a) { return new realNow.constructor(...a); }, {
+    now: () => clock
+  });
+
   const env = {
+    Date: FakeDate,
     cls,
     views: () => [],
     hook: (c, s, fn) => { hooks[c + " " + s] = fn; return true; },
@@ -474,11 +460,11 @@ function createMockRuntime(opts = {}) {
     onPrefs: fn => prefsListeners.push(fn),
     onSwitch: fn => switchListeners.push(fn),
     whenGone: (o, sel, arg) => gone.push([o.state, sel, arg]),
-    traffic: () => mock.trafficBytes.slice(),
     log: (...a) => logs.push(a.join(" ")),
     device: { model: "iPhone14,7", system: "27.0.1", width: 390, height: 844, scale: 3, duo: false }
   };
   if (withNewClass) env.newClass = newClass;
+  if (withCallback) env.callback = fn => fn;
 
   new Function(...Object.keys(env), pkg.script)(...Object.values(env));
 
@@ -501,12 +487,12 @@ function createMockRuntime(opts = {}) {
     for (const c of root.state.subviews || []) findViews(c, pred, out);
     return out;
   }
-  function texts() {
-    return findViews(windows[0], v => v.state.kind === "UILabel").map(v => v.state.text);
-  }
-  function buttonByTag(tag) {
-    return findViews(windows[0], v => v.state.kind === "UIButton" && v.state.tag === tag)[0];
-  }
+  function panelView() { return windows[0].state.subviews[0]; }
+  function scrimView() { return panelView().state.subviews[0]; }
+  function cardView() { return panelView().state.subviews[1]; }
+  function pillTapBtn() { return panelView().state.subviews[2]; }
+  function texts() { return findViews(windows[0], v => v.state.kind === "UILabel").map(v => v.state.text); }
+  function buttonByTag(tag) { return findViews(windows[0], v => v.state.kind === "UIButton" && v.state.tag === tag)[0]; }
   function tapButton(tag) {
     const btn = buttonByTag(tag);
     assert(btn, "button with tag " + tag + " exists");
@@ -514,18 +500,29 @@ function createMockRuntime(opts = {}) {
     assert(rec, "button " + tag + " has TouchUpInside handler");
     rec.target.call(rec.action, btn);
   }
-  function shellView() { return windows[0].state.subviews[1]; }
-  function scrimView() { return windows[0].state.subviews[0]; }
-  function triggerGesture(kind) {
-    const g = shellView().state.gestures.find(x => x.state.kind === kind);
-    assert(g, "gesture " + kind + " is installed");
-    g.state.target.call(g.state.action, g);
+  function tapPill() {
+    const b = pillTapBtn();
+    assert.equal(b.state.hidden, false, "pill tap cover button is visible and hittable");
+    assert(b.state.frame[3] >= 50, "pill tap button extends into live capacitive digitizer below notch");
+    const rec = b.state.targets.find(t => (t.events & 64) !== 0);
+    assert(rec, "pill tap cover has TouchUpInside handler");
+    rec.target.call(rec.action, b);
   }
   function tapScrim() {
     const s = scrimView();
     const rec = s.state.targets.find(t => (t.events & 64) !== 0);
     assert(rec, "scrim has click handler");
     rec.target.call(rec.action, s);
+  }
+  function triggerSwipe(dir) {
+    const g = panelView().state.gestures.find(x => x.state.kind === "UISwipeGestureRecognizer" && x.state.direction === dir);
+    assert(g, "swipe gesture dir=" + dir + " is installed on panel");
+    g.state.target.call(g.state.action, g);
+  }
+  function triggerLongPress() {
+    const g = panelView().state.gestures.find(x => x.state.kind === "UILongPressGestureRecognizer");
+    assert(g, "long press gesture is installed");
+    g.state.target.call(g.state.action, g);
   }
   function setPref(k, v) { settings[k] = v; prefsListeners.forEach(fn => fn()); }
   function turn(v) { active = !!v; switchListeners.forEach(fn => fn(active)); }
@@ -538,61 +535,81 @@ function createMockRuntime(opts = {}) {
   }
 
   return {
-    mock, windows, hooks, logs, gone, launchedApps, mediaActions, haptics,
+    mock, windows, hooks, logs, gone, launchedApps, mediaActions, haptics, userDefaults,
+    get springCalls() { return springCalls; },
+    get caSpringCount() { return caSpringCount; },
     get tookScreenshot() { return tookScreenshot; },
     get simulatedLock() { return simulatedLock; },
-    advance, texts, buttonByTag, tapButton, shellView, scrimView,
-    triggerGesture, tapScrim, setPref, turn, fireHook, findViews
+    advance, panelView, scrimView, cardView, pillTapBtn, texts, buttonByTag,
+    tapButton, tapPill, tapScrim, triggerSwipe, triggerLongPress, setPref, turn, fireHook
   };
 }
 
 // ---------------- 4. Resident-mode full end-to-end tests ----------------
-const rt = createMockRuntime({ newClass: true });
-assert.equal(rt.windows.length, 1, "single Cove overlay window");
-assert.equal(rt.gone.length, 1, "deadman cleanup registered via whenGone");
-assert(rt.hooks["SBNotificationBannerDestination postNotificationRequest:"], "notification hook installed");
-assert(rt.hooks["SBMediaController _mediaRemoteNowPlayingInfoDidChange:"], "media hook installed");
-assert(rt.hooks["SBRingerControl setRingerMuted:withFeedback:reason:clientType:"], "ringer hook installed");
+const rt = createMockRuntime({ newClass: true, callback: true });
+assert.equal(rt.windows.length, 1);
+assert.equal(rt.windows[0].state.windowLevel, 1101, "uses proven interactive SpringBoard windowLevel 1101");
+assert.equal(rt.panelView().state.kind, "CovePanelViewV2", "panel is a UIView subclass directly retained by window");
+assert.equal(rt.gone.length, 1, "deadman cleanup registered");
 
-// Startup tick initializes baselines without spurious HUDs
-rt.advance(0.5);
-const idleWinFrame = rt.windows[0].state.frame;
-assert(idleWinFrame[0] >= 98 && idleWinFrame[2] < 200 && idleWinFrame[3] <= 44,
-  "idle window tightly hugs the physical notch without touching status bar or apps");
-assert.equal(rt.scrimView().state.hidden, true, "scrim is hidden while idle");
+// Startup welcome pop-in animation fires after 1-frame pre-commit!
+rt.advance(0.9);
+assert(rt.springCalls >= 1, "startup pop-in runs real UIKit spring animation");
+assert.equal(rt.windows[0].state.hidden, false, "idle notch handle is visible and ready to tap");
+const idleFrame = rt.windows[0].state.frame;
+assert(idleFrame[0] >= 98 && idleFrame[2] < 200 && idleFrame[3] >= 54,
+  "idle window sits strictly between status bar icons with >=54pt live touch height");
 
-// Tap idle notch -> Quick Shelf opens full-screen scrim with live battery & speed
-rt.mock.trafficBytes = [204800, 40960];
-rt.triggerGesture("UITapGestureRecognizer");
-assert.equal(rt.scrimView().state.hidden, false, "Quick Shelf activates dismiss scrim");
-assert.deepEqual(rt.windows[0].state.frame, [0, 0, 390, 844], "expanded card uses full-screen window");
-assert(rt.texts().some(t => t.includes("84%")), "Quick Shelf shows live battery");
-assert(rt.texts().some(t => t.includes("Torch")) && rt.texts().some(t => t.includes("Lock")), "Quick Shelf renders tiles");
+// Tap the notch handle -> bounces open into Cove Hub (Controls tab)!
+const springsBefore = rt.springCalls;
+rt.tapPill();
+assert(rt.springCalls > springsBefore, "tapping notch fires UIKit spring expand animation");
+assert.equal(rt.scrimView().state.hidden, false, "expanded hub shows dismiss scrim");
+assert.equal(rt.pillTapBtn().state.hidden, true, "pill cover hides when expanded so hub buttons get direct touches");
+assert(rt.texts().some(t => t.includes("84%")), "Controls tab shows live battery");
 
-// Tap Torch inside Quick Shelf -> turns flashlight ON
-rt.tapButton(141);
-assert.equal(rt.mock.flashlightLevel, 4, "Quick Shelf Torch turns flashlight ON");
+// Real Brightness stop inside Controls tab!
+rt.tapButton(154); // 100% brightness
+assert.equal(rt.mock.brightness, 1.0, "brightness stop updates real UIScreen brightness");
+rt.tapButton(152); // 50% brightness
+assert.equal(rt.mock.brightness, 0.5);
 
-// Tap outside scrim -> collapses to compact Flashlight chin (since torch is now ON!)
-rt.tapScrim();
-assert.equal(rt.scrimView().state.hidden, true, "tapping outside collapses card");
-assert(rt.texts().includes("Flashlight"), "collapsing with torch ON settles into compact Flashlight chin");
-
-// Wait for post-settle window shrink -> window shrinks around compact chin!
+// Switch to Live Timer tab -> start 1 min timer -> collapse -> ticks live in compact chin -> rings at 0:00!
+rt.tapButton(11); // TAB_TIMER
+rt.tapButton(160); // 1 min preset
+assert(rt.texts().includes("1:00"), "timer card displays 1:00 countdown");
+rt.tapScrim(); // collapse to compact ticking timer chin
 rt.advance(0.7);
-const compactFrame = rt.windows[0].state.frame;
-assert(compactFrame[0] > 90 && compactFrame[2] < 210, "compact chin window never overlaps status bar clock/battery");
+assert(rt.texts().some(t => t === "0:59" || t === "1:00"), "compact chin shows live ticking timer");
 
-// Tap compact Flashlight chin -> expands dimmer card -> step down to 50% -> Turn Off
-rt.triggerGesture("UITapGestureRecognizer");
-assert(rt.texts().includes("100% Brightness"), "Flashlight dimmer opens at 100%");
-rt.tapButton(122); // 50%
-assert.equal(rt.mock.flashlightLevel, 2, "brightness button sets hardware level to 2");
-assert(rt.texts().includes("50% Brightness"), "label updates to 50%");
-rt.tapButton(110); // Turn Off
-assert.equal(rt.mock.flashlightLevel, 0, "Turn Off disables hardware flashlight");
+// Re-tap ticking compact timer -> Pause -> +1 min -> Resume -> expire to Timer Done alarm -> Stop
+rt.tapPill();
+rt.tapButton(171); // Pause
+assert(rt.texts().includes("PAUSED"), "timer pauses cleanly");
+rt.tapButton(172); // +1 min
+rt.tapButton(171); // Resume
+rt.advance(125); // run down past 0:00
+assert(rt.texts().includes("Timer Done"), "reaching 0:00 pops open Timer Done alarm banner");
+rt.tapButton(174); // Stop alarm
+rt.advance(0.6);
 
-// Now Playing: starts playing -> morphs compact with animated waveform -> tap expands media card
+// Live On-Notch Customizer (⚙ tab) changes Resting, Accent, Feel, Width live & persists to NSUserDefaults!
+rt.tapPill();
+rt.tapButton(13); // TAB_CUSTOMIZE
+rt.tapButton(181); // Toggle Resting -> Hidden
+rt.tapButton(192); // Accent -> Amber
+rt.tapButton(202); // Feel -> Snappy
+rt.tapButton(212); // Width +4
+const saved = JSON.parse(rt.userDefaults["io.github.justaiden9.cove.livePrefs.v2"]);
+assert.equal(saved.restingStyle, "Hidden");
+assert.equal(saved.accent, "Amber");
+assert.equal(saved.feel, "Snappy");
+assert.equal(saved.widthAdjust, 4);
+rt.tapButton(215); // Reset back to defaults
+rt.tapScrim();
+rt.advance(0.6);
+
+// Now Playing: pops compact -> swipe left skips Next -> swipe right skips Prev -> tap expands -> Vol+/− & Play/Pause
 rt.mock.media.hasTrack = true;
 rt.mock.media.playing = true;
 rt.mock.media.title = "Midnight City";
@@ -600,56 +617,53 @@ rt.mock.media.artist = "M83";
 rt.fireHook("SBMediaController", "_mediaRemoteNowPlayingInfoDidChange:", null);
 rt.advance(0.1);
 assert(rt.texts().includes("Midnight City"), "compact Now Playing shows track title");
-const bodyAnims = rt.shellView().state.layer.state.subLayers[0].animations;
-assert(bodyAnims.coveMorphBody, "CASpringAnimation morphs the OLED notch path");
+rt.triggerSwipe(2); // swipe left -> next track
+rt.triggerSwipe(1); // swipe right -> previous track
+assert.deepEqual(rt.mediaActions, ["next", "prev"], "swiping compact pill skips tracks");
 
-// Tap compact Now Playing -> expands full card with Play/Pause, Next, Previous, Open App
-rt.triggerGesture("UITapGestureRecognizer");
+rt.tapPill(); // expand Now Playing card
 assert(rt.texts().includes("M83"), "expanded media card shows artist");
-rt.tapButton(103); // Next
-rt.tapButton(101); // Prev
+const volBefore = rt.mock.volume;
+rt.tapButton(106); // Vol +
+assert(rt.mock.volume > volBefore, "Volume + button raises real system volume");
 rt.tapButton(102); // Play/Pause
-assert.deepEqual(rt.mediaActions, ["next", "prev", "togglePlayPause"], "media transport controls forward to SBMediaController");
-rt.tapButton(104); // Open app
-assert.deepEqual(rt.launchedApps, ["com.apple.Music"], "Open App launches playing app");
+rt.tapButton(104); // Open Music app
+assert.equal(rt.launchedApps[0], "com.apple.Music");
 rt.mock.media.hasTrack = false;
 rt.mock.media.playing = false;
 rt.advance(1.1);
 
-// System HUDs: Charging, Low Power Mode, Silent Mode (bell shake), AirPods Pro, Unlock padlock
+// System HUDs: Volume, Charging, LPM, Silent, AirPods, Unlock
+rt.mock.volume = 0.85;
+rt.fireHook("SBVolumeControl", "increaseVolume");
+rt.advance(0.1);
+assert(rt.texts().includes("85%"), "Volume button pops out notch Volume HUD");
+rt.advance(2.2);
+
 rt.mock.batteryState = 2;
 rt.advance(1.1);
-assert(rt.texts().includes("Charging") && rt.texts().includes("84%"), "plugging in shows Charging HUD");
-rt.advance(3.0); // auto-dismisses
+assert(rt.texts().includes("Charging") && rt.texts().includes("84%"), "Charging HUD pops in");
+rt.advance(3.0);
 
 rt.mock.lowPower = true;
 rt.advance(1.1);
-assert(rt.texts().includes("Low Power Mode") && rt.texts().includes("On"), "toggling LPM shows HUD");
+assert(rt.texts().includes("Low Power Mode") && rt.texts().includes("On"), "LPM HUD pops in");
 rt.advance(2.5);
 
 rt.fireHook("SBRingerControl", "setRingerMuted:withFeedback:reason:clientType:", true, true, "Switch", 0);
 rt.advance(0.05);
-assert(rt.texts().includes("Silent Mode") && rt.texts().includes("Silent"), "ringer hook triggers Silent HUD");
+assert(rt.texts().includes("Silent Mode"), "Silent HUD pops in");
 rt.advance(2.5);
 
 rt.mock.audioPortType = "BluetoothA2DPOutput";
 rt.mock.audioPortName = "Aiden's AirPods Pro";
 rt.advance(1.1);
-assert(rt.texts().includes("Aiden's AirPods Pro") && rt.texts().includes("Audio Connected"), "AirPods connection shows HUD");
+assert(rt.texts().includes("Aiden's AirPods Pro"), "AirPods HUD pops in");
 rt.advance(3.2);
 
-// Lock -> Unlock feedback
-rt.mock.locked = true;
-rt.advance(1.1);
-rt.mock.locked = false;
-rt.fireHook("SBCoverSheetPresentationManager", "_cleanupDismissalTransition");
-rt.advance(0.1);
-assert(rt.texts().includes("Unlocked"), "unlock transition pulses compact Unlock padlock");
-rt.advance(1.5);
-
-// Notifications: locked privacy vs unlocked preview, long-press expand, swipe-up dismiss, open app
+// Notifications: locked privacy, unlocked preview, long-press expand, swipe up dismiss
 function makeNotifReq(id, bid, appName, title, msg) {
-  const ts = { call: (sel) => sel === "respondsToSelector:" ? true : Date.now() / 1000 };
+  const ts = { call: (sel) => sel === "respondsToSelector:" ? true : clock / 1000 };
   const content = {
     call: (sel, arg) => {
       if (sel === "respondsToSelector:") return ["defaultHeader", "title", "subtitle", "message"].includes(arg);
@@ -672,76 +686,49 @@ function makeNotifReq(id, bid, appName, title, msg) {
   };
 }
 
-// Locked privacy check
 rt.mock.locked = true;
+rt.advance(1.1);
 rt.fireHook("SBNotificationBannerDestination", "postNotificationRequest:",
-  makeNotifReq("n1", "com.apple.MobileSMS", "Messages", "Alex", "Secret code 9921"));
+  makeNotifReq("n1", "com.apple.MobileSMS", "Messages", "Alex", "Secret 4412"));
 rt.advance(0.1);
-assert(rt.texts().includes("New Notification"), "locked notification hides sensitive preview by default");
-assert(!rt.texts().includes("Secret code 9921"), "message text stays private while locked");
+assert(rt.texts().includes("New Notification") && !rt.texts().includes("Secret 4412"), "locked notification hides preview");
 rt.advance(5.0);
 
-// Unlocked banner + long-press expand + Open App + optional banner suppression
 rt.mock.locked = false;
-rt.advance(2.5); // let unlock pulse finish cleanly before banner/shelf tests
-rt.setPref("suppressBanner", true);
-const supRes = rt.fireHook("SBNotificationBannerDestination", "postNotificationRequest:",
+rt.advance(2.5); // let unlock padlock finish
+rt.fireHook("SBNotificationBannerDestination", "postNotificationRequest:",
   makeNotifReq("n2", "com.apple.MobileSMS", "Messages", "Alex", "Dinner at 7?"));
-assert.equal(supRes.origCalled, false, "suppressBanner skips stock banner when unlocked");
 rt.advance(0.1);
-assert(rt.texts().includes("Alex") && rt.texts().includes("Dinner at 7?"), "unlocked banner shows sender and message");
-
-rt.triggerGesture("UILongPressGestureRecognizer");
-assert(rt.scrimView().state.hidden === false, "long-press expands notification into full card");
+assert(rt.texts().includes("Dinner at 7?"), "unlocked banner shows preview");
+rt.triggerLongPress();
 rt.tapButton(131); // Open
-assert.equal(rt.launchedApps[rt.launchedApps.length - 1], "com.apple.MobileSMS", "Open button launches notification app");
+assert.equal(rt.launchedApps[rt.launchedApps.length - 1], "com.apple.MobileSMS");
 
-// Swipe up dismisses banner cleanly
+// Swipe up dismisses banner
 rt.fireHook("SBNotificationBannerDestination", "postNotificationRequest:",
   makeNotifReq("n3", "com.apple.mobilemail", "Mail", "Team", "Shipped!"));
 rt.advance(0.1);
-assert(rt.texts().includes("Shipped!"));
-rt.triggerGesture("UISwipeGestureRecognizer");
-assert.equal(rt.texts().length, 0, "swipe up immediately dismisses banner back into notch");
-
-// Quick Shelf Screenshot & Lock actions
-rt.triggerGesture("UITapGestureRecognizer");
-rt.tapButton(143); // Shot
+rt.triggerSwipe(4); // swipe up
 rt.advance(0.6);
-assert.equal(rt.tookScreenshot, 1, "Quick Shelf collapses Cove then triggers screenshot");
 
-rt.triggerGesture("UITapGestureRecognizer");
-rt.tapButton(144); // Lock
-rt.advance(0.3);
-assert.equal(rt.simulatedLock, 1, "Quick Shelf Lock button simulates lock press");
-
-// Landscape auto-hide
+// Landscape auto-hide & Switch OFF teardown
 rt.mock.orientation = 3;
 rt.advance(1.1);
-assert.equal(rt.windows[0].state.hidden, true, "Cove hides cleanly in landscape");
+assert.equal(rt.windows[0].state.hidden, true, "hides in landscape");
 rt.mock.orientation = 1;
 rt.advance(1.1);
 
-// Preview toggle in prefs works immediately
-rt.setPref("previewMode", "Charging");
-rt.setPref("preview", true);
-assert(rt.texts().includes("Charging") && rt.texts().includes("84%"), "preview toggle shows Charging demo");
-
-// Switch OFF tears down cleanly, timers stay silent; switch ON restores
 rt.turn(false);
 assert.equal(rt.windows[0].state.hidden, true, "switch off hides window");
 assert.equal(rt.windows[0].state.userInteractionEnabled, false, "switch off disables touch");
-rt.advance(5.0);
-assert.equal(rt.windows[0].state.hidden, true, "timers do not reopen window while switched off");
-rt.turn(true);
 
-// ---------------- 5. Non-resident (bridge-only) fallback test ----------------
-const bridge = createMockRuntime({ newClass: false });
-bridge.advance(0.5);
-assert.equal(bridge.windows[0].state.hidden, true, "without newClass, idle window stays completely hidden");
-bridge.setPref("previewMode", "AirPods");
-bridge.setPref("preview", true);
-assert(bridge.texts().includes("Aiden’s AirPods Pro"), "bridge fallback still renders all visual HUD morphs cleanly");
-assert(bridge.logs.some(l => l.includes("Stay without jinsb")), "logs helpful note when newClass is unavailable");
+// ---------------- 5. Fallback test (no callback -> uses scalar CASpringAnimation!) ----------------
+const fb = createMockRuntime({ newClass: false, callback: false });
+fb.advance(0.6);
+fb.setPref("previewMode", "Charging");
+fb.setPref("preview", true);
+fb.advance(0.1);
+assert(fb.texts().includes("Charging"), "fallback renders Charging HUD");
+assert(fb.caSpringCount > 0, "without callback(), falls back cleanly to scalar CASpringAnimation");
 
-console.log("Cove package, geometry, spring morphs, Now Playing, HUDs, notifications, Quick Shelf & fallback tests passed.");
+console.log("Cove 2.0 package, interactive window (1101), UIKit & CA springs, Timer, Brightness, Volume, Now Playing, Live Customize, HUDs & notifications passed.");

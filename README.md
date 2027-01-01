@@ -12,19 +12,19 @@
 
 ## Cove
 
-Cove (`io.github.justaiden9.cove`) brings an Apple-style Dynamic Notch experience designed specifically for notched iPhones (iPhone X through base iPhone 14). Instead of forcing a floating Dynamic Island pill below the cutout, Cove fuses pure `#000000` OLED curves seamlessly to the top hardware bezel with concave top-corner fillets, a subtle hairline bottom/side glass rim, and interruptible Core Animation spring morphs (`CASpringAnimation`):
+Cove 2.0 (`io.github.justaiden9.cove`) brings an everyday, Apple-fluid Dynamic Notch experience built natively for notched iPhones (iPhone X through base iPhone 14). Mounted at SpringBoard's interactive window level (`1101`) with a `UIView`-backed pure-OLED `#000000` surface, gliding concave top-corner ears, continuous bottom corners and real UIKit spring pop-in/pop-out physics (`UIView.animateWithDuration:usingSpringWithDamping:` with scalar `CASpringAnimation` fallback):
 
-- **Hybrid morphology**: stays completely invisible inside the physical notch at rest; drops downward as a notch-width chin for ongoing live activities (keeping the status bar clock and signal/battery untouched); widens smoothly for brief system HUDs and notification banners; and blooms into a full interactive OLED card on tap.
-- **Now Playing**: compact album art + GPU-animated equalizer bars; tap to expand a full playback card with live progress bar, Previous / Play-Pause / Next controls and one-tap app jump.
-- **System HUDs**: Charging & battery fill capsule, Low Battery warning, Low Power Mode, Silent / Ring switch with bell-shake animation, AirPods / Bluetooth audio route connect, and Unlock padlock pulse.
-- **Notch Notifications**: notch-anchored banner with app icon and message preview (privacy-aware while locked); tap to open, long-press to expand full text, swipe up to dismiss.
-- **Flashlight & Idle Quick Shelf**: live flashlight badge with 4-step brightness dimmer, plus tap the idle notch for live battery, network speed, Torch, Silent, Screenshot and Lock quick controls.
+- **Always-ready Notch Handle**: tap the subtle pill handle right below the hardware cutout anytime (or pull down) to spring open the 4-tab Cove Hub (**Now**, **Timer**, **Controls**, **Customize**).
+- **Live Countdown Timer**: 1m–30m presets, live amber countdown ticking in the compact notch chin (keeping status bar clock & battery untouched), Pause / `+1 min` / Cancel controls, and a pulsing **Timer Done** alarm banner.
+- **Now Playing**: compact album art + animated equalizer bars with **swipe left/right to skip tracks**; tap to expand a full playback card with live progress bar, Previous / Play-Pause / Next, Volume `−`/`+`, and one-tap app jump.
+- **Everyday Controls & Live Customizer**: real screen **Brightness** stops (`25%–100%`), **Flashlight** toggle & 4-step dimmer, **Silent / Ring**, **Screenshot**, **Lock**, plus a `⚙` Customize tab to tune Idle Handle/Hidden, Accent color, Spring feel, and Width/Drop live right on the notch.
+- **System HUDs & Notch Notifications**: Volume bar, Charging & Low Battery, Low Power Mode, Silent/Ring bell shake, AirPods/Bluetooth audio route, Unlock padlock, and interactive notch notification banners (tap to open, long-press to expand, swipe up to dismiss).
 
 1. Add https://justaiden9.github.io/ in jinsb → Sources.
-2. Install **Cove**, keep **Stay without jinsb** enabled (for full touch & gesture interactivity), enable Cove and tap **Inject**.
-3. Pick a demo in **Preview demo** and flip **Flip to preview Cove** to test each mode immediately.
+2. Install or update **Cove** (`2.0.0`), keep **Stay without jinsb** enabled, enable Cove and tap **Inject**.
+3. Tap the subtle handle below your notch to open Cove, or use **Preview demo** + **Flip to preview Cove** in settings.
 
-`source/tweaks/Cove/tweak.js` is the tweak; `cove.html` shares the exact same Bezier curve and spring functions (`coveMetrics`, `coveStateSpec`, `covePathSegments`, `coveRimSegments`, `coveSpringParams`) for browser preview. Verified with `node test-cove.cjs` against both resident (`newClass`) and bridge-only mocked SpringBoard runtimes; real device delivery still needs an on-device test.
+`source/tweaks/Cove/tweak.js` is the tweak; `cove.html` shares its geometry and spring functions for browser preview. Verified with `node test-cove.cjs` against both resident (`newClass` + `callback`) and fallback mocked SpringBoard runtimes.
 
 ## Drift
 

@@ -1,32 +1,40 @@
 {
   "id": "io.github.justaiden9.cove",
   "name": "Cove",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "Aiden",
   "section": "System",
   "only": "bar",
-  "description": "A fluid, OLED Dynamic Notch experience designed for notched iPhones: Now Playing, Notifications, System HUDs, Flashlight controls and a Quick Shelf.",
+  "description": "Apple-fluid OLED Dynamic Notch for notched iPhones: interactive Now Playing, live Timer, Brightness & quick controls, Volume/System HUDs, Notifications and live on-notch customization.",
   "prefs": [
     {
       "key": "previewMode",
       "title": "Preview demo",
       "kind": "choice",
       "options": [
+        "Open Hub",
         "Now Playing",
+        "Live Timer",
         "Notification",
+        "Volume HUD",
         "Charging",
         "Silent Mode",
-        "AirPods",
-        "Quick Shelf",
-        "Flashlight"
+        "AirPods"
       ],
-      "default": "Now Playing"
+      "default": "Open Hub"
     },
     {
       "key": "preview",
       "title": "Flip to preview Cove",
       "kind": "switch",
       "default": false
+    },
+    {
+      "key": "restingStyle",
+      "title": "Idle notch appearance",
+      "kind": "choice",
+      "options": ["Handle", "Hidden"],
+      "default": "Handle"
     },
     {
       "key": "notchStyle",
@@ -36,11 +44,18 @@
       "default": "Auto"
     },
     {
+      "key": "accent",
+      "title": "Accent color",
+      "kind": "choice",
+      "options": ["Auto", "Blue", "Amber", "Rose", "Mint", "Mono"],
+      "default": "Auto"
+    },
+    {
       "key": "feel",
       "title": "Spring feel",
       "kind": "choice",
-      "options": ["Fluid", "Snappy", "Calm"],
-      "default": "Fluid"
+      "options": ["Bouncy", "Fluid", "Snappy"],
+      "default": "Bouncy"
     },
     {
       "key": "media",
@@ -77,19 +92,13 @@
     },
     {
       "key": "systemHuds",
-      "title": "System HUDs (Charging, Silent, AirPods, Unlock)",
+      "title": "System HUDs (Volume, Charging, Silent, AirPods, Unlock)",
       "kind": "switch",
       "default": true
     },
     {
       "key": "flashlight",
       "title": "Flashlight live indicator",
-      "kind": "switch",
-      "default": true
-    },
-    {
-      "key": "idleShelf",
-      "title": "Tap idle notch for Quick Shelf",
       "kind": "switch",
       "default": true
     },
@@ -131,7 +140,7 @@
     },
     {
       "kind": "note",
-      "title": "Designed natively for notched iPhones (iPhone X through 14). Keep Stay without jinsb enabled for full touch and gesture interactivity. Flip Preview Cove to test each mode immediately."
+      "title": "Tap the notch handle anytime to open Cove (Now Playing, Live Timer, Brightness & quick controls, plus live Style customization right on the notch). Swipe left/right on compact Now Playing to skip tracks. Keep Stay without jinsb enabled."
     }
   ]
 }

@@ -16,13 +16,13 @@
   {
    "id": "io.github.justaiden9.cove",
    "name": "Cove",
-   "version": "1.0.0",
+   "version": "2.0.0",
    "author": "Aiden",
-   "description": "A fluid, OLED Dynamic Notch experience designed for notched iPhones: Now Playing, Notifications, System HUDs, Flashlight controls and a Quick Shelf.",
+   "description": "Apple-fluid OLED Dynamic Notch for notched iPhones: interactive Now Playing, live Timer, Brightness & quick controls, Volume/System HUDs, Notifications and live on-notch customization.",
    "section": "System",
    "only": "bar",
-   "file": "packages/io.github.justaiden9.cove-1.0.0.json",
-   "sha256": "66b47d92bfc7e801a9be359179a996903f930a8c04cc9daa2df737bc5b77db5d",
+   "file": "packages/io.github.justaiden9.cove-2.0.0.json",
+   "sha256": "1057c25be45731b483a31d201dac7745d6b6c84d4800a6bf5bb83b0cff673965",
    "icon": "icons/io.github.justaiden9.cove.png"
   },
   {

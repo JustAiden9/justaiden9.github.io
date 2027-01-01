@@ -1,33 +1,39 @@
-// Cove for jinsb
-// A fluid, pure-OLED Dynamic Notch experience built natively for notched
+// Cove 2.0 for jinsb
+// An Apple-fluid, everyday Dynamic Notch experience built natively for notched
 // iPhones (iPhone X through base iPhone 14).
 //
-// Geometry & visual design:
-//   - Anchored flush to the top bezel (y = 0) with concave top-corner fillets
-//     ("ears") and continuous bottom corners so the morphing surface reads as
-//     the physical hardware notch itself stretching like liquid obsidian.
-//   - Hybrid morphology:
-//       * idle     : 100% hidden inside the physical notch (zero clutter).
-//       * compact  : stays notch-width and drops cleanly below the cutout so
-//                    the status bar clock and signal/battery stay untouched.
-//       * hud      : widens smoothly from the notch ears for brief system HUDs
-//                    (Charging, Silent/Ring, AirPods, Low Power, Unlock).
-//       * banner   : notch-fused notification banner (tap to open, swipe up to
-//                    dismiss, long-press for full message).
-//       * expanded : full OLED interactive card (Now Playing, Flashlight
-//                    dimmer, Notification detail, or Idle Quick Shelf).
-//   - All visible content sits strictly below the physical notch cutout so
-//     nothing is ever clipped behind sensors on any notched iPhone.
-//   - Touch window dynamically shrinks to the notch/chin footprint when compact
-//     or idle and expands only while an interactive card is open, leaving apps,
-//     status bar gestures and Control Center completely unobstructed.
+// Core architecture:
+//   - Interactive SpringBoard UIWindow at windowLevel 1101 on
+//     activeDisplayWindowScene (proven interactive touch routing on iOS 27).
+//   - UIView subclass (CovePanelViewV2 via newClass) directly retained by the
+//     window hierarchy, with an opaque pure-OLED #000000 backing view,
+//     Apple continuous bottom corners (maskedCorners = bottom-left | bottom-right),
+//     gliding concave top-corner ear fillets, and a clipped bottom/side glass rim.
+//   - Real UIKit spring animations (UIView.animateWithDuration:usingSpringWithDamping:)
+//     driven by a single zero-leak reusable callback() block, with 1-frame
+//     pre-commit on pop-in and delayed window settle on pop-out so every
+//     transition pops in and tucks back smoothly.
+//   - Everyday utility built right into the notch:
+//       * Always-tappable Notch Handle (or Hidden tap-lip) -> opens Cove Hub.
+//       * Now Playing: compact chin with swipe-left/right track skip, album art,
+//         live GPU waveform, full card with progress bar, transport & volume.
+//       * Live Countdown Timer: 1m..30m presets, ticking amber compact chin,
+//         Pause / +1m / Cancel, and Timer Done alarm banner with haptics.
+//       * Everyday Controls: real screen Brightness stops, Flashlight toggle +
+//         4-step dimmer, Silent/Ring toggle, Screenshot, Lock, Battery & Audio.
+//       * Live On-Notch Customizer: adjust idle look, accent color, spring feel,
+//         and notch width/drop live right inside the notch.
+//       * System HUDs: Volume, Charging, Low Battery, Low Power Mode, Silent/Ring
+//         bell shake, AirPods/Bluetooth connect, and Unlock padlock pulse.
+//       * Interactive Notch Notifications: tap to open, hold to expand, swipe up
+//         to dismiss, with Lock Screen privacy.
 
-const COVE_VERSION = "1.0.0";
-const COVE_TAG = 934701;
+const COVE_VERSION = "2.0.0";
+const COVE_TAG = 934702;
+const LIVE_PREFS_KEY = "io.github.justaiden9.cove.livePrefs.v2";
 
 // ---------------- shared pure geometry & helpers ----------------
-// Consumed by native Core Animation (UIBezierPath / CAShapeLayer), the web
-// simulator (cove.html) and the Node test suite (test-cove.cjs).
+// Shared with cove.html (interactive browser simulator) and test-cove.cjs.
 
 function coveClamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
@@ -39,8 +45,6 @@ function coveMetrics(screenW, screenH, safeTop, model, notchStyle, widthAdjust, 
   const m = String(model || "");
   const style = String(notchStyle || "Auto");
 
-  // iPhone 13/14 family (iPhone14,2..8) uses the narrower 162 pt notch;
-  // iPhone X/XS/XR/11/12 (iPhone10..13) uses the wider ~208 pt notch.
   let wide = false;
   if (style.indexOf("Wide") === 0) wide = true;
   else if (style.indexOf("Narrow") === 0) wide = false;
@@ -52,7 +56,7 @@ function coveMetrics(screenW, screenH, safeTop, model, notchStyle, widthAdjust, 
   const baseW = wide ? Math.min(208, Math.round(w * 0.54)) : Math.min(162, Math.round(w * 0.42));
   const notchW = coveClamp(baseW + wAdj, 136, Math.round(w * 0.62));
   const notchH = wide ? 30 : 32;
-  const ear = wide ? 6 : 7;
+  const ear = wide ? 7 : 8;
   const safe = Number(safeTop) > 0 ? Number(safeTop) : 47;
 
   return {
@@ -65,146 +69,189 @@ function coveMetrics(screenW, screenH, safeTop, model, notchStyle, widthAdjust, 
     ear,
     safeTop: safe,
     dropAdjust: dAdj,
-    // Everything visible renders below contentTop so hardware sensors never clip UI.
     contentTop: notchH + 4
   };
 }
 
-// Returns the target silhouette parameters for any Cove mode.
-function coveStateSpec(mode, metrics) {
+function coveStateSpec(mode, metrics, restingStyle) {
   const W = metrics.screenW;
   const nW = metrics.notchW;
   const nH = metrics.notchH;
   const dAdj = metrics.dropAdjust || 0;
   const cardW = Math.min(W - 18, 368);
+  const showHandle = String(restingStyle || "Handle") !== "Hidden";
 
   switch (mode) {
     case "compact":
       return {
         mode: "compact",
-        w: Math.min(W - 140, Math.max(nW + 4, 168)),
-        h: nH + 29 + dAdj,
+        w: Math.min(W - 138, Math.max(nW + 6, 170)),
+        h: nH + 31 + dAdj,
         ear: metrics.ear,
         r: 22,
-        rimOpacity: 0.12,
+        rimAlpha: 0.16,
+        shadowAlpha: 0.36,
         interactive: true,
-        fullscreenScrim: false
+        fullscreenScrim: false,
+        pillCover: true
       };
     case "hud-compact":
       return {
         mode: "hud-compact",
-        w: Math.min(W - 132, Math.max(nW + 12, 178)),
-        h: nH + 31 + dAdj,
+        w: Math.min(W - 130, Math.max(nW + 14, 180)),
+        h: nH + 32 + dAdj,
         ear: metrics.ear,
         r: 23,
-        rimOpacity: 0.13,
+        rimAlpha: 0.18,
+        shadowAlpha: 0.38,
         interactive: false,
-        fullscreenScrim: false
+        fullscreenScrim: false,
+        pillCover: false
       };
     case "hud":
       return {
         mode: "hud",
-        w: Math.min(W - 24, Math.max(nW + 148, 332)),
-        h: nH + 42,
+        w: Math.min(W - 22, Math.max(nW + 150, 336)),
+        h: nH + 44,
         ear: 9,
         r: 30,
-        rimOpacity: 0.14,
-        interactive: false,
-        fullscreenScrim: false
+        rimAlpha: 0.20,
+        shadowAlpha: 0.44,
+        interactive: true,
+        fullscreenScrim: false,
+        pillCover: true
       };
     case "banner":
       return {
         mode: "banner",
         w: cardW,
-        h: nH + 62,
+        h: nH + 66,
         ear: 10,
         r: 34,
-        rimOpacity: 0.15,
+        rimAlpha: 0.22,
+        shadowAlpha: 0.48,
         interactive: true,
-        fullscreenScrim: false
+        fullscreenScrim: false,
+        pillCover: true
+      };
+    case "timer-ring":
+      return {
+        mode: "timer-ring",
+        w: cardW,
+        h: nH + 86,
+        ear: 11,
+        r: 36,
+        rimAlpha: 0.34,
+        shadowAlpha: 0.56,
+        interactive: true,
+        fullscreenScrim: true,
+        pillCover: false
       };
     case "expanded-media":
       return {
         mode: "expanded-media",
         w: cardW,
-        h: nH + 174,
-        ear: 12,
+        h: nH + 214,
+        ear: 11,
         r: 40,
-        rimOpacity: 0.17,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
         interactive: true,
-        fullscreenScrim: true
+        fullscreenScrim: true,
+        pillCover: false
+      };
+    case "expanded-timer":
+      return {
+        mode: "expanded-timer",
+        w: cardW,
+        h: nH + 196,
+        ear: 11,
+        r: 40,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
+        interactive: true,
+        fullscreenScrim: true,
+        pillCover: false
+      };
+    case "expanded-controls":
+      return {
+        mode: "expanded-controls",
+        w: cardW,
+        h: nH + 218,
+        ear: 11,
+        r: 40,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
+        interactive: true,
+        fullscreenScrim: true,
+        pillCover: false
+      };
+    case "expanded-customize":
+      return {
+        mode: "expanded-customize",
+        w: cardW,
+        h: nH + 236,
+        ear: 11,
+        r: 40,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
+        interactive: true,
+        fullscreenScrim: true,
+        pillCover: false
       };
     case "expanded-flashlight":
       return {
         mode: "expanded-flashlight",
-        w: Math.min(W - 22, 356),
-        h: nH + 128,
-        ear: 12,
+        w: Math.min(W - 22, 358),
+        h: nH + 162,
+        ear: 11,
         r: 38,
-        rimOpacity: 0.17,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
         interactive: true,
-        fullscreenScrim: true
+        fullscreenScrim: true,
+        pillCover: false
       };
     case "expanded-notification":
       return {
         mode: "expanded-notification",
         w: cardW,
-        h: nH + 148,
-        ear: 12,
+        h: nH + 158,
+        ear: 11,
         r: 38,
-        rimOpacity: 0.17,
+        rimAlpha: 0.24,
+        shadowAlpha: 0.58,
         interactive: true,
-        fullscreenScrim: true
-      };
-    case "expanded-shelf":
-      return {
-        mode: "expanded-shelf",
-        w: Math.min(W - 20, 362),
-        h: nH + 146,
-        ear: 12,
-        r: 38,
-        rimOpacity: 0.17,
-        interactive: true,
-        fullscreenScrim: true
+        fullscreenScrim: true,
+        pillCover: false
       };
     case "idle":
     default:
       return {
         mode: "idle",
         w: nW,
-        h: nH,
+        h: showHandle ? (nH + 13) : nH,
         ear: metrics.ear,
-        r: Math.min(18, nH * 0.55),
-        rimOpacity: 0,
-        interactive: false,
-        fullscreenScrim: false
+        r: showHandle ? 18 : Math.min(18, nH * 0.55),
+        rimAlpha: showHandle ? 0.14 : 0,
+        shadowAlpha: showHandle ? 0.24 : 0,
+        interactive: true,
+        fullscreenScrim: false,
+        pillCover: true,
+        showHandle
       };
   }
 }
 
-// Builds a top-anchored OLED notch silhouette with identical Bezier segment
-// topology across every state so Core Animation's CASpringAnimation interpolates
-// every control point smoothly without kinks or jumps.
-//
-// Segments (always 1 move + 4 cubics + 3 lines + close):
-//   M  left-ear top
-//   C  top-left concave fillet into vertical left edge
-//   L  left edge down to bottom-left corner start
-//   C  bottom-left Apple continuous corner (k = 0.62)
-//   L  bottom edge across
-//   C  bottom-right Apple continuous corner (k = 0.62)
-//   L  right edge up to top-right ear start
-//   C  top-right concave fillet out to top bezel
-//   Z  close across top bezel (y = 0)
+// Bezier silhouette helpers (used by cove.html & tests)
 function covePathSegments(cx, w, h, ear, r) {
   const half = w / 2;
   const xL = cx - half;
   const xR = cx + half;
   const e = coveClamp(ear, 2, Math.min(16, h * 0.35));
   const rad = coveClamp(r, 4, Math.min(half - 2, h - e - 1));
-  const k = 0.62; // Fuller than circular 0.5523 for Apple continuous squircle feel.
+  const k = 0.62;
   const c = rad * (1 - k);
-
   return [
     ["M", xL - e, 0],
     ["C", xL - e * 0.24, 0, xL, e * 0.24, xL, e],
@@ -218,8 +265,6 @@ function covePathSegments(cx, w, h, ear, r) {
   ];
 }
 
-// Open U-shaped rim contour (excludes the top bezel line y = 0) so the subtle
-// OLED glass hairline only outlines the visible sides and bottom edge.
 function coveRimSegments(cx, w, h, ear, r) {
   const inset = 0.5;
   const half = Math.max(4, w / 2 - inset);
@@ -230,7 +275,6 @@ function coveRimSegments(cx, w, h, ear, r) {
   const rad = coveClamp(r - inset, 3, Math.min(half - 2, bottom - e - 1));
   const k = 0.62;
   const c = rad * (1 - k);
-
   return [
     ["M", xL, e],
     ["L", xL, bottom - rad],
@@ -251,39 +295,53 @@ function coveSegmentsToSvg(segs) {
   return out.join(" ");
 }
 
+// UIKit spring timing parameters (duration, dampingRatio, initialVelocity) +
+// matching harmonic spring constants for the web simulator.
 function coveSpringParams(feel, expanding) {
-  const f = String(feel || "Fluid");
-  if (f === "Calm") {
-    return expanding
-      ? { mass: 1.0, stiffness: 210, damping: 29, duration: 0.46 }
-      : { mass: 1.0, stiffness: 240, damping: 32, duration: 0.40 };
-  }
+  const f = String(feel || "Bouncy");
   if (f === "Snappy") {
     return expanding
-      ? { mass: 1.0, stiffness: 420, damping: 34, duration: 0.36 }
-      : { mass: 1.0, stiffness: 460, damping: 40, duration: 0.30 };
+      ? { duration: 0.38, dampingRatio: 0.84, velocity: 0.7, mass: 1.0, stiffness: 420, damping: 34 }
+      : { duration: 0.30, dampingRatio: 0.92, velocity: 0.3, mass: 1.0, stiffness: 460, damping: 40 };
   }
-  // Fluid (default): Apple Dynamic Island tactile spring with gentle overshoot on expand,
-  // crisp critically-settled retraction on collapse.
+  if (f === "Fluid") {
+    return expanding
+      ? { duration: 0.48, dampingRatio: 0.78, velocity: 0.55, mass: 1.0, stiffness: 310, damping: 27 }
+      : { duration: 0.36, dampingRatio: 0.88, velocity: 0.25, mass: 1.0, stiffness: 350, damping: 33 };
+  }
+  // Bouncy (default): Apple Dynamic Island signature elastic pop-in & tidy pop-out
   return expanding
-    ? { mass: 1.0, stiffness: 295, damping: 23.5, duration: 0.54 }
-    : { mass: 1.0, stiffness: 350, damping: 32.5, duration: 0.40 };
+    ? { duration: 0.54, dampingRatio: 0.68, velocity: 0.85, mass: 1.0, stiffness: 285, damping: 22.5 }
+    : { duration: 0.38, dampingRatio: 0.85, velocity: 0.35, mass: 1.0, stiffness: 340, damping: 31.5 };
+}
+
+const COVE_ACCENTS = {
+  Blue:  [0.24, 0.62, 1.0],
+  Amber: [1.0, 0.74, 0.20],
+  Rose:  [1.0, 0.25, 0.42],
+  Mint:  [0.22, 0.86, 0.62],
+  Mono:  [0.92, 0.94, 0.98]
+};
+
+function coveResolveAccent(accentPref, bundleId) {
+  const choice = String(accentPref || "Auto");
+  if (COVE_ACCENTS[choice]) return COVE_ACCENTS[choice];
+  return coveAppAccent(bundleId);
 }
 
 function coveAppAccent(bundleId) {
   const id = String(bundleId || "").toLowerCase();
-  if (id.indexOf("music") >= 0) return [0.98, 0.18, 0.28];        // Apple Music
-  if (id.indexOf("spotify") >= 0) return [0.12, 0.84, 0.38];      // Spotify
-  if (id.indexOf("youtube") >= 0) return [1.0, 0.23, 0.19];       // YouTube / YT Music
-  if (id.indexOf("podcast") >= 0) return [0.69, 0.37, 0.98];      // Podcasts
-  if (id.indexOf("soundcloud") >= 0) return [1.0, 0.36, 0.08];    // SoundCloud
-  if (id.indexOf("overcast") >= 0) return [0.99, 0.50, 0.08];     // Overcast
-  if (id.indexOf("tidal") >= 0) return [0.35, 0.88, 1.0];         // TIDAL
-  if (id.indexOf("audible") >= 0) return [0.99, 0.62, 0.12];      // Audible
-  if (id.indexOf("mobilesms") >= 0) return [0.20, 0.84, 0.35];    // Messages
-  if (id.indexOf("mail") >= 0) return [0.20, 0.60, 1.0];          // Mail
-  if (id.indexOf("discord") >= 0) return [0.35, 0.40, 0.95];      // Discord
-  return [0.46, 0.78, 1.0];                                       // Apple Ice Blue fallback
+  if (id.indexOf("music") >= 0) return [0.98, 0.18, 0.28];
+  if (id.indexOf("spotify") >= 0) return [0.12, 0.84, 0.38];
+  if (id.indexOf("youtube") >= 0) return [1.0, 0.23, 0.19];
+  if (id.indexOf("podcast") >= 0) return [0.69, 0.37, 0.98];
+  if (id.indexOf("soundcloud") >= 0) return [1.0, 0.36, 0.08];
+  if (id.indexOf("overcast") >= 0) return [0.99, 0.50, 0.08];
+  if (id.indexOf("tidal") >= 0) return [0.35, 0.88, 1.0];
+  if (id.indexOf("mobilesms") >= 0) return [0.20, 0.84, 0.35];
+  if (id.indexOf("mail") >= 0) return [0.20, 0.60, 1.0];
+  if (id.indexOf("discord") >= 0) return [0.35, 0.40, 0.95];
+  return [0.38, 0.74, 1.0];
 }
 
 function coveAudioRouteIcon(portType, portName) {
@@ -301,74 +359,112 @@ function coveAudioRouteIcon(portType, portName) {
 
 function coveFormatDuration(seconds) {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
-  const m = Math.floor(s / 60);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
+  if (h > 0) return h + ":" + (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r;
   return m + ":" + (r < 10 ? "0" : "") + r;
 }
 
-function coveFormatSpeed(bytesPerSec) {
-  const n = Math.max(0, Number(bytesPerSec) || 0);
-  if (n < 1024) return Math.round(n) + " B/s";
-  if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB/s";
-  return (n / 1048576).toFixed(1) + " MB/s";
-}
-
 function covePriorityMode(state) {
+  if (state.timer && state.timer.ringing) return "timer-ring";
   if (state.expandedMode) return state.expandedMode;
   if (state.banner) return "banner";
   if (state.hud) return state.hud.compact ? "hud-compact" : "hud";
-  if (state.mediaActive || state.flashlightLevel > 0) return "compact";
+  const timerActive = !!(state.timer && (state.timer.running || state.timer.paused));
+  if (state.mediaActive || timerActive || state.flashlightLevel > 0) return "compact";
   return "idle";
 }
 
 // ---------------- native SpringBoard runtime ----------------
 function installCove() {
   const TAG = "Cove";
+
+  // Button tags
+  const TAB_MEDIA = 10;
+  const TAB_TIMER = 11;
+  const TAB_CONTROLS = 12;
+  const TAB_CUSTOMIZE = 13;
+
   const BTN_PREV = 101;
   const BTN_PLAY = 102;
   const BTN_NEXT = 103;
   const BTN_OPEN_MEDIA = 104;
-  const BTN_TO_FLASH = 105;
-  const BTN_TO_MEDIA = 106;
+  const BTN_VOL_DOWN = 105;
+  const BTN_VOL_UP = 106;
+  const BTN_TO_FLASH = 107;
+
   const BTN_FLASH_OFF = 110;
   const BTN_FLASH_LVL_BASE = 120; // 121..124
+
   const BTN_NOTIF_OPEN = 131;
   const BTN_NOTIF_DISMISS = 132;
-  const BTN_SHELF_TORCH = 141;
-  const BTN_SHELF_SILENT = 142;
-  const BTN_SHELF_SHOT = 143;
-  const BTN_SHELF_LOCK = 144;
-  const BTN_SHELF_RESUME = 145;
+
+  const BTN_CTRL_TORCH = 141;
+  const BTN_CTRL_SILENT = 142;
+  const BTN_CTRL_SHOT = 143;
+  const BTN_CTRL_LOCK = 144;
+  const BTN_CTRL_TORCH_DIM = 145;
+  const BTN_BRIGHT_BASE = 150; // 151..154 (25%, 50%, 75%, 100%)
+
+  const BTN_TIMER_PRESET_BASE = 160; // 160..165 -> [1,3,5,10,15,30] min
+  const TIMER_PRESETS_MIN = [1, 3, 5, 10, 15, 30];
+  const BTN_TIMER_TOGGLE = 171;
+  const BTN_TIMER_PLUS1 = 172;
+  const BTN_TIMER_CANCEL = 173;
+  const BTN_TIMER_STOP_ALARM = 174;
+
+  const BTN_CUST_RESTING = 181;
+  const BTN_CUST_ACCENT_BASE = 190; // 190..195
+  const ACCENT_NAMES = ["Auto", "Blue", "Amber", "Rose", "Mint", "Mono"];
+  const BTN_CUST_FEEL_BASE = 200;   // 200..202
+  const FEEL_NAMES = ["Bouncy", "Fluid", "Snappy"];
+  const BTN_CUST_W_DEC = 211;
+  const BTN_CUST_W_INC = 212;
+  const BTN_CUST_D_DEC = 213;
+  const BTN_CUST_D_INC = 214;
+  const BTN_CUST_RESET = 215;
 
   let on = true;
   let win = null;
+  let panel = null;
   let scrimBtn = null;
-  let shellView = null;
-  let bodyLayer = null;
-  let rimLayer = null;
-  let contentHost = null;
-  let contentMask = null;
-  let actionTarget = null;
-  let hasInteractiveTarget = false;
-  let warnedBridgeOnly = false;
+  let cardView = null;
+  let bgView = null;
+  let rimView = null;
+  let leftEarView = null;
+  let rightEarView = null;
+  let contentView = null;
+  let pillTapBtn = null;
+  let hasInteractivePanel = false;
   let previewFlag = false;
 
-  // Retained ObjC objects so ARC keeps active CGPath / CGColor pointers alive.
+  // Live in-notch preference overrides persisted to NSUserDefaults
+  let liveOverrides = {};
+
+  // Retained ObjC objects so ARC keeps CGColor / CGPath / artwork alive
   const retained = {
-    bodyBezier: null,
-    prevBodyBezier: null,
-    rimBezier: null,
-    prevRimBezier: null,
     colors: [],
+    earBeziers: [],
     artworkImage: null
   };
 
-  // Live state
+  // Single reusable UIKit animation block (zero leak in resident.js BLOCKS set)
+  let pendingAnimFn = null;
+  let useUIKitSpring = true;
+  const sharedAnimBlock = typeof callback === "function"
+    ? callback(() => {
+        const fn = pendingAnimFn;
+        pendingAnimFn = null;
+        if (fn) fn();
+      })
+    : null;
+
   const state = {
     mode: "idle",
-    expandedMode: null, // "expanded-media" | "expanded-flashlight" | "expanded-notification" | "expanded-shelf"
-    banner: null,       // { id, bundleId, appName, title, message, timeLabel }
-    hud: null,          // { kind, icon, title, subtitle, badge, accent, progress, compact, shake }
+    expandedMode: null,
+    banner: null,
+    hud: null,
     media: {
       hasTrack: false,
       playing: false,
@@ -384,19 +480,26 @@ function installCove() {
       hasArtwork: false
     },
     mediaActive: false,
+    timer: {
+      running: false,
+      paused: false,
+      ringing: false,
+      totalSec: 0,
+      endAt: 0,
+      remainingSec: 0
+    },
     flashlightLevel: 0,
+    brightness: 0.6,
+    volume: -1,
     ringerMuted: false,
     batteryPct: -1,
-    batteryState: 0, // 1 unplugged, 2 charging, 3 full
+    batteryState: 0,
     lowPower: false,
     lowBatteryAlerted: 0,
     audioRouteKey: "",
+    audioRouteName: "iPhone",
     locked: false,
-    landscape: false,
-    netUp: 0,
-    netDown: 0,
-    lastTraffic: null,
-    lastTrafficAt: 0
+    landscape: false
   };
 
   let currentSpec = null;
@@ -408,21 +511,74 @@ function installCove() {
   let shrinkToken = 0;
   let demoMediaUntil = 0;
   let demoFlashUntil = 0;
+  let alarmBeepTick = 0;
   let prevNotificationAt = -Infinity;
   const seenNotifs = new Map();
   let coverSheetRef = null;
   let coverSheetMethods = null;
 
-  // Dynamic UI refs updated in place without full rebuild
+  // Live in-place UI refs (updated on 1 s tick without rebuilding view tree)
   let liveProgressFill = null;
   let liveProgressTrackW = 0;
   let liveElapsedLabel = null;
   let liveRemainLabel = null;
-  let liveSpeedLabel = null;
-  let liveBatteryLabel = null;
+  let liveTimerLabel = null;
+  let liveTimerFill = null;
+  let liveTimerTrackW = 0;
 
-  // ---------------- safe ObjC helpers ----------------
+  // ---------------- safe ObjC & persistence helpers ----------------
+  function supports(obj, sel) {
+    if (!obj) return false;
+    try {
+      if (typeof obj.call === "function") return !!obj.call("respondsToSelector:", sel);
+      if (typeof obj.respondsToSelector_ === "function") return !!obj.respondsToSelector_(sel);
+    } catch (e) {}
+    return false;
+  }
+
+  function read(obj, sel) {
+    if (!supports(obj, sel)) return null;
+    try { return obj.call(sel); } catch (e) { return null; }
+  }
+
+  function safely(what, fn) {
+    try { return fn(); }
+    catch (e) {
+      if (boolPref("debug", false)) log(TAG + " error (" + what + "):", String(e));
+      return undefined;
+    }
+  }
+
+  function loadLiveOverrides() {
+    safely("load overrides", () => {
+      const ud = cls("NSUserDefaults") ? read(cls("NSUserDefaults"), "standardUserDefaults") : null;
+      if (!ud || !supports(ud, "stringForKey:")) return;
+      const raw = ud.stringForKey_(LIVE_PREFS_KEY);
+      if (raw && typeof raw === "string") {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") liveOverrides = parsed;
+      }
+    });
+  }
+
+  function saveLiveOverride(key, value) {
+    if (value === null || value === undefined) delete liveOverrides[key];
+    else liveOverrides[key] = value;
+    safely("save overrides", () => {
+      if (typeof setPref === "function" && value !== null && value !== undefined) {
+        try { setPref(key, value); } catch (e) {}
+      }
+      const ud = cls("NSUserDefaults") ? read(cls("NSUserDefaults"), "standardUserDefaults") : null;
+      if (ud && supports(ud, "setObject:forKey:")) {
+        ud.setObject_forKey_(JSON.stringify(liveOverrides), LIVE_PREFS_KEY);
+      }
+    });
+  }
+
   function prefVal(key, fallback) {
+    if (Object.prototype.hasOwnProperty.call(liveOverrides, key)) {
+      return liveOverrides[key];
+    }
     try {
       if (typeof pref === "function") {
         const v = pref(key);
@@ -452,31 +608,8 @@ function installCove() {
     } catch (e) {}
   }
 
-  function supports(obj, sel) {
-    if (!obj) return false;
-    try {
-      if (typeof obj.call === "function") return !!obj.call("respondsToSelector:", sel);
-      if (typeof obj.respondsToSelector_ === "function") return !!obj.respondsToSelector_(sel);
-    } catch (e) {}
-    return false;
-  }
-
-  function read(obj, sel) {
-    if (!supports(obj, sel)) return null;
-    try { return obj.call(sel); } catch (e) { return null; }
-  }
-
-  function safely(what, fn) {
-    try { return fn(); }
-    catch (e) {
-      if (boolPref("debug", false)) log(TAG + " error (" + what + "):", String(e));
-      return undefined;
-    }
-  }
-
   function rgba(r, g, b, a) {
-    const c = cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a === undefined ? 1 : a);
-    return c;
+    return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a === undefined ? 1 : a);
   }
 
   function rgbArr(arr, a) {
@@ -485,20 +618,27 @@ function installCove() {
 
   function makeFont(size, weightName) {
     const UIFont = cls("UIFont");
+    if (weightName === "mono-bold") {
+      if (supports(UIFont, "monospacedDigitSystemFontOfSize:weight:")) {
+        return safely("mono bold", () => UIFont.monospacedDigitSystemFontOfSize_weight_(size, 0.35)) ||
+          UIFont.boldSystemFontOfSize_(size);
+      }
+      return UIFont.boldSystemFontOfSize_(size);
+    }
     if (weightName === "mono") {
       if (supports(UIFont, "monospacedDigitSystemFontOfSize:weight:")) {
-        return safely("mono font", () => UIFont.monospacedDigitSystemFontOfSize_weight_(size, 0.23)) ||
+        return safely("mono", () => UIFont.monospacedDigitSystemFontOfSize_weight_(size, 0.23)) ||
           UIFont.systemFontOfSize_(size);
       }
       return UIFont.systemFontOfSize_(size);
     }
     if (weightName === "bold") {
-      return safely("bold font", () => UIFont.boldSystemFontOfSize_(size)) || UIFont.systemFontOfSize_(size);
+      return safely("bold", () => UIFont.boldSystemFontOfSize_(size)) || UIFont.systemFontOfSize_(size);
     }
     if (weightName === "semibold" || weightName === "medium") {
       const w = weightName === "semibold" ? 0.30 : 0.23;
       if (supports(UIFont, "systemFontOfSize:weight:")) {
-        return safely("weight font", () => UIFont.systemFontOfSize_weight_(size, w)) ||
+        return safely("weight", () => UIFont.systemFontOfSize_weight_(size, w)) ||
           (weightName === "semibold" ? UIFont.boldSystemFontOfSize_(size) : UIFont.systemFontOfSize_(size));
       }
       return weightName === "semibold" ? UIFont.boldSystemFontOfSize_(size) : UIFont.systemFontOfSize_(size);
@@ -513,16 +653,16 @@ function installCove() {
     const Cfg = cls("UIImageSymbolConfiguration");
     if (Cfg && supports(Cfg, "configurationWithPointSize:weight:") &&
         supports(UIImage, "systemImageNamed:withConfiguration:")) {
-      img = safely("symbol cfg", () => {
+      img = safely("sym cfg", () => {
         const cfg = Cfg.configurationWithPointSize_weight_(ptSize || 16, weightCode || 6);
         return cfg ? UIImage.systemImageNamed_withConfiguration_(name, cfg) : null;
       });
     }
     if (!img && supports(UIImage, "systemImageNamed:")) {
-      img = safely("symbol plain", () => UIImage.systemImageNamed_(name));
+      img = safely("sym plain", () => UIImage.systemImageNamed_(name));
     }
     if (img && supports(img, "imageWithRenderingMode:")) {
-      img = safely("symbol template", () => img.imageWithRenderingMode_(2)) || img;
+      img = safely("sym tpl", () => img.imageWithRenderingMode_(2)) || img;
     }
     return img;
   }
@@ -533,10 +673,9 @@ function installCove() {
     if (!UIImage) return null;
     const scale = (typeof device === "object" && device && Number(device.scale)) || 3;
     if (supports(UIImage, "_applicationIconImageForBundleIdentifier:format:scale:")) {
-      const img = safely("app icon", () =>
+      return safely("app icon", () =>
         UIImage.call("_applicationIconImageForBundleIdentifier:format:scale:", String(bundleId), 0, scale)
-      );
-      if (img) return img;
+      ) || null;
     }
     return null;
   }
@@ -554,19 +693,77 @@ function installCove() {
     });
   }
 
-  function bezierFromSegments(segs) {
-    const path = cls("UIBezierPath").bezierPath();
-    for (let i = 0; i < segs.length; i++) {
-      const s = segs[i];
-      if (s[0] === "M") path.moveToPoint_([s[1], s[2]]);
-      else if (s[0] === "L") path.addLineToPoint_([s[1], s[2]]);
-      else if (s[0] === "C") {
-        path.addCurveToPoint_controlPoint1_controlPoint2_(
-          [s[5], s[6]], [s[1], s[2]], [s[3], s[4]]
+  function notifyHaptic(type) {
+    if (!boolPref("haptics", true)) return;
+    safely("notify haptic", () => {
+      const G = cls("UINotificationFeedbackGenerator");
+      if (!G) { haptic(1); return; }
+      const g = G.alloc().init();
+      if (g) {
+        if (supports(g, "prepare")) g.prepare();
+        g.notificationOccurred_(type || 0);
+      }
+    });
+  }
+
+  // ---------------- real UIKit + scalar Core Animation spring engine ----------------
+  function addScalarSpring(layer, keyPath, fromVal, toVal, sp, key) {
+    if (!layer || fromVal === toVal) return;
+    const A = cls("CASpringAnimation");
+    if (!A) return;
+    safely("ca spring " + keyPath, () => {
+      const a = A.animationWithKeyPath_(keyPath);
+      a.setMass_(sp.mass || 1.0);
+      a.setStiffness_(sp.stiffness || 290);
+      a.setDamping_(sp.damping || 24);
+      a.setInitialVelocity_(0);
+      a.setFromValue_(fromVal);
+      a.setToValue_(toVal);
+      const sd = read(a, "settlingDuration");
+      a.setDuration_(sd && Number(sd) > 0.1 ? Math.min(0.85, Number(sd)) : (sp.duration || 0.48));
+      try { a.setFillMode_("both"); } catch (e) {}
+      a.setRemovedOnCompletion_(true);
+      layer.addAnimation_forKey_(a, key || keyPath);
+    });
+  }
+
+  function springAnimate(duration, dampingRatio, velocity, fn) {
+    const V = cls("UIView");
+    if (!V) { fn(); return false; }
+    if (useUIKitSpring && sharedAnimBlock &&
+        supports(V, "animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:")) {
+      pendingAnimFn = fn;
+      safely("uikit spring", () => {
+        V.animateWithDuration_delay_usingSpringWithDamping_initialSpringVelocity_options_animations_completion_(
+          duration,
+          0,
+          dampingRatio,
+          velocity,
+          6, // AllowUserInteraction (2) | BeginFromCurrentState (4)
+          sharedAnimBlock,
+          null
         );
-      } else if (s[0] === "Z") path.closePath();
+      });
+      if (!pendingAnimFn) return true;
+      // If UIKit did not invoke TMLBlock synchronously, fall back cleanly to scalar CASpringAnimation
+      useUIKitSpring = false;
+      const left = pendingAnimFn;
+      pendingAnimFn = null;
+      left();
+      return false;
     }
-    return path;
+    if (supports(V, "beginAnimations:context:") && supports(V, "commitAnimations")) {
+      safely("uiview anim", () => {
+        V.beginAnimations_context_(null, null);
+        if (supports(V, "setAnimationDuration:")) V.setAnimationDuration_(Math.max(0.18, duration * 0.72));
+        if (supports(V, "setAnimationCurve:")) V.setAnimationCurve_(0);
+        fn();
+        V.commitAnimations();
+      });
+      return false;
+    }
+    fn();
+    return false;
   }
 
   // ---------------- display, scene & orientation ----------------
@@ -575,8 +772,7 @@ function installCove() {
       const c = cls("SBBacklightController");
       if (!c) return true;
       const ctrl = read(c, "sharedInstanceForMainDisplay") || read(c, "sharedInstance");
-      if (!ctrl) return true;
-      if (!supports(ctrl, "screenIsOn")) return true;
+      if (!ctrl || !supports(ctrl, "screenIsOn")) return true;
       return !!ctrl.screenIsOn();
     }) !== false;
   }
@@ -584,18 +780,19 @@ function installCove() {
   function currentOrientation() {
     return safely("orientation", () => {
       const app = cls("UIApplication").sharedApplication();
-      const o = read(app, "activeInterfaceOrientation");
-      const n = Number(o);
-      return n >= 1 && n <= 4 ? n : 1;
+      const o = Number(read(app, "activeInterfaceOrientation"));
+      return o >= 1 && o <= 4 ? o : 1;
     }) || 1;
   }
 
+  // Matches ClipLog's proven iOS 27 scene lookup: activeDisplayWindowScene first!
   function mainScene() {
     const app = cls("UIApplication").sharedApplication();
     if (!app) return null;
-    const direct = read(app, "embeddedDisplayWindowScene") ||
-      read(read(app, "windowSceneManager"), "embeddedDisplayWindowScene") ||
-      read(read(app, "windowSceneManager"), "activeDisplayWindowScene");
+    const mgr = read(app, "windowSceneManager");
+    const direct = read(mgr, "activeDisplayWindowScene") ||
+      read(mgr, "embeddedDisplayWindowScene") ||
+      read(app, "embeddedDisplayWindowScene");
     if (direct) return direct;
     const connected = read(app, "connectedScenes");
     const all = connected ? read(connected, "allObjects") : null;
@@ -621,7 +818,6 @@ function installCove() {
       const scr = cls("UIScreen") && cls("UIScreen").mainScreen();
       const b = scr ? read(scr, "bounds") : null;
       if (b && b[2] > 0 && b[3] > 0) {
-        // Normalize to portrait dimensions since Cove hides in landscape.
         w = Math.min(b[2], b[3]);
         h = Math.max(b[2], b[3]);
       }
@@ -662,7 +858,6 @@ function installCove() {
       if (!coverSheetMethods) {
         coverSheetMethods = {
           isVisible: supports(m, "isVisible"),
-          isVisibleAndNotDisappearing: supports(m, "isVisibleAndNotDisappearing"),
           isDismissGestureActive: supports(m, "isDismissGestureActive")
         };
       }
@@ -685,274 +880,311 @@ function installCove() {
     return false;
   }
 
-  // ---------------- action target (resident mode gestures & buttons) ----------------
-  function ensureActionTarget() {
-    if (actionTarget) return actionTarget;
-    if (typeof newClass !== "function") {
-      if (!warnedBridgeOnly) {
-        warnedBridgeOnly = true;
-        log(TAG + ": running without newClass (keep Stay without jinsb ON for touch/gestures)");
-      }
-      return null;
+  // ---------------- concave ear views (glide smoothly with cardView) ----------------
+  function makeEarView(size, isRight) {
+    const v = cls("UIView").alloc().initWithFrame_([0, 0, size, size]);
+    v.setBackgroundColor_(cls("UIColor").clearColor());
+    v.setUserInteractionEnabled_(false);
+    const curve = cls("UIBezierPath").bezierPath();
+    if (!isRight) {
+      // Top-left concave fillet: fills top-right corner of the box (touching y=0 and x=size)
+      curve.moveToPoint_([0, 0]);
+      curve.addLineToPoint_([size, 0]);
+      curve.addLineToPoint_([size, size]);
+      curve.addCurveToPoint_controlPoint1_controlPoint2_([0, 0], [size, size * 0.24], [size * 0.76, 0]);
+      curve.closePath();
+    } else {
+      // Top-right concave fillet: fills top-left corner of the box (touching y=0 and x=0)
+      curve.moveToPoint_([0, 0]);
+      curve.addLineToPoint_([size, 0]);
+      curve.addCurveToPoint_controlPoint1_controlPoint2_([0, size], [size * 0.24, 0], [0, size * 0.24]);
+      curve.closePath();
     }
-    const clsName = "CoveActionProxyV1";
-    const ProxyClass = safely("newClass", () => newClass(clsName, "NSObject", {
-      "cv_tap:": ["v24@0:8@16", () => { if (on) handleCoveTap(); }],
+    retained.earBeziers.push(curve);
+    const sh = cls("CAShapeLayer").layer();
+    sh.setFrame_([0, 0, size, size]);
+    sh.setPath_(curve.CGPath());
+    sh.setFillColor_(cls("UIColor").blackColor().CGColor());
+    v.layer().addSublayer_(sh);
+    return v;
+  }
+
+  // ---------------- window & interactive panel setup ----------------
+  function createPanelClass() {
+    if (typeof newClass !== "function") return null;
+    return safely("newClass", () => newClass("CovePanelViewV2", "UIView", {
+      "cv_pillTap:": ["v24@0:8@16", () => { if (on) handlePillTap(); }],
+      "cv_pillDown:": ["v24@0:8@16", () => { if (on) squishCard(true); }],
+      "cv_pillUp:": ["v24@0:8@16", () => { if (on) squishCard(false); }],
       "cv_hold:": ["v24@0:8@16", (self, orig, g) => {
         if (!on) return;
         const st = g ? Number(read(g, "state")) : 1;
-        if (st === 1) handleCoveLongPress();
+        if (st === 1) handleLongPress();
       }],
       "cv_swipeUp:": ["v24@0:8@16", () => { if (on) handleSwipeUp(); }],
+      "cv_swipeDown:": ["v24@0:8@16", () => { if (on) handleSwipeDown(); }],
+      "cv_swipeLeft:": ["v24@0:8@16", () => { if (on) handleSwipeHorizontal(-1); }],
+      "cv_swipeRight:": ["v24@0:8@16", () => { if (on) handleSwipeHorizontal(1); }],
       "cv_scrim:": ["v24@0:8@16", () => { if (on) collapseExpanded(); }],
       "cv_btn:": ["v24@0:8@16", (self, orig, sender) => {
         if (!on || !sender) return;
         const tag = Number(read(sender, "tag")) || 0;
-        handleButtonTag(tag, sender);
+        handleButtonTag(tag);
       }],
       "cv_down:": ["v24@0:8@16", (self, orig, sender) => {
-        if (!on || !sender) return;
-        pressButtonScale(sender, 0.93);
+        if (on && sender) pressButtonScale(sender, 0.92);
       }],
       "cv_up:": ["v24@0:8@16", (self, orig, sender) => {
-        if (!on || !sender) return;
-        pressButtonScale(sender, 1.0);
+        if (on && sender) pressButtonScale(sender, 1.0);
       }]
     }));
-    if (!ProxyClass) return null;
-    actionTarget = safely("alloc target", () => ProxyClass.alloc().init());
-    hasInteractiveTarget = !!actionTarget;
-    return actionTarget;
+  }
+
+  function squishCard(down) {
+    if (!cardView) return;
+    springAnimate(0.22, 0.78, 0.4, () => {
+      if (down) cardView.setTransform_([0.96, 0, 0, 0.96, 0, 1]);
+      else cardView.setTransform_([1, 0, 0, 1, 0, 0]);
+    });
+  }
+
+  function nudgeCard(dx) {
+    if (!cardView) return;
+    springAnimate(0.16, 0.80, 0.5, () => {
+      cardView.setTransform_([1, 0, 0, 1, dx, 0]);
+    });
+    after(0.12, () => {
+      if (!on || !cardView) return;
+      springAnimate(0.32, 0.65, 0.6, () => {
+        cardView.setTransform_([1, 0, 0, 1, 0, 0]);
+      });
+    });
   }
 
   function pressButtonScale(btn, scale) {
-    safely("press scale", () => {
-      const layer = read(btn, "layer");
-      if (!layer) return;
-      const anim = cls("CASpringAnimation").animationWithKeyPath_("transform.scale");
-      anim.setMass_(1.0);
-      anim.setStiffness_(520);
-      anim.setDamping_(32);
-      anim.setToValue_(scale);
-      anim.setDuration_(0.22);
-      const tx = cls("CATransaction");
-      if (tx) { tx.begin(); tx.setDisableActions_(true); }
-      layer.setValue_forKeyPath_(scale, "transform.scale");
-      if (tx) tx.commit();
-      layer.addAnimation_forKey_(anim, "pressScale");
+    springAnimate(0.18, 0.80, 0.4, () => {
+      btn.setTransform_([scale, 0, 0, scale, 0, 0]);
     });
   }
 
   function wireButton(btn, tag) {
     btn.setTag_(tag);
-    if (!actionTarget) return;
+    if (!hasInteractivePanel || !panel) return;
     safely("wire btn", () => {
-      btn.addTarget_action_forControlEvents_(actionTarget, "cv_btn:", 64);
-      btn.addTarget_action_forControlEvents_(actionTarget, "cv_down:", 1);
-      btn.addTarget_action_forControlEvents_(actionTarget, "cv_up:", 448); // 64|128|256
+      btn.addTarget_action_forControlEvents_(panel, "cv_btn:", 64);
+      btn.addTarget_action_forControlEvents_(panel, "cv_down:", 1);
+      btn.addTarget_action_forControlEvents_(panel, "cv_up:", 448); // 64|128|256
     });
   }
 
-  // ---------------- window & layer setup ----------------
   function ensureWindow() {
     if (win) return win;
     const scene = mainScene();
     const metrics = currentMetrics();
     const allocWin = cls("UIWindow").alloc();
-    win = scene && supports(allocWin, "initWithWindowScene:")
-      ? allocWin.initWithWindowScene_(scene)
-      : allocWin.initWithFrame_([0, 0, metrics.screenW, metrics.screenH]);
+    win = scene ? allocWin.initWithWindowScene_(scene) : allocWin.initWithFrame_([0, 0, metrics.screenW, metrics.screenH]);
     if (!win) return null;
 
+    // Proven interactive SpringBoard window level (same as ClipLog on iOS 27)
+    win.setWindowLevel_(1101);
     win.setTag_(COVE_TAG);
     win.setBackgroundColor_(cls("UIColor").clearColor());
     win.setOpaque_(false);
     win.setClipsToBounds_(false);
-    win.setWindowLevel_(100000);
-    safely("secure window", () => { if (supports(win, "_setSecure:")) win._setSecure_(true); });
+    safely("secure", () => { if (supports(win, "_setSecure:")) win._setSecure_(true); });
     whenGone(win, "setHidden:", 1);
 
-    ensureActionTarget();
+    const PanelCls = createPanelClass();
+    hasInteractivePanel = !!PanelCls;
+    const ViewCls = PanelCls || cls("UIView");
+    panel = ViewCls.alloc().initWithFrame_([0, 0, metrics.screenW, metrics.screenH]);
+    panel.setBackgroundColor_(cls("UIColor").clearColor());
+    panel.setOpaque_(false);
+    panel.setClipsToBounds_(false);
+    panel.setAutoresizingMask_(18);
+    win.addSubview_(panel);
 
-    // Full-screen invisible dismiss scrim (only active while expanded card is open).
+    // Subtle dark focus scrim behind expanded cards (alpha >= 0.01 guarantees hit-test)
     scrimBtn = cls("UIButton").alloc().initWithFrame_([0, 0, metrics.screenW, metrics.screenH]);
-    scrimBtn.setBackgroundColor_(cls("UIColor").clearColor());
+    scrimBtn.setBackgroundColor_(rgba(0, 0, 0, 0.24));
+    scrimBtn.setAlpha_(0);
     scrimBtn.setHidden_(true);
-    if (actionTarget) {
-      safely("scrim action", () => scrimBtn.addTarget_action_forControlEvents_(actionTarget, "cv_scrim:", 64));
+    scrimBtn.setAutoresizingMask_(18);
+    if (hasInteractivePanel) {
+      safely("scrim wire", () => scrimBtn.addTarget_action_forControlEvents_(panel, "cv_scrim:", 64));
     }
-    win.addSubview_(scrimBtn);
+    panel.addSubview_(scrimBtn);
 
-    // Shell view holds the OLED shape layers + clipped content layer.
-    shellView = cls("UIView").alloc().initWithFrame_([0, 0, metrics.screenW, metrics.notchH]);
-    shellView.setBackgroundColor_(cls("UIColor").clearColor());
-    shellView.setOpaque_(false);
-    shellView.setClipsToBounds_(false);
-    win.addSubview_(shellView);
+    // Outer morphing card container (carries shadow + gliding concave ears)
+    const idleSpec = coveStateSpec("idle", metrics, prefVal("restingStyle", "Handle"));
+    const initRect = [metrics.cx - idleSpec.w / 2, 0, idleSpec.w, idleSpec.h];
+    cardView = cls("UIView").alloc().initWithFrame_(initRect);
+    cardView.setBackgroundColor_(cls("UIColor").clearColor());
+    cardView.setOpaque_(false);
+    cardView.setClipsToBounds_(false);
+    const cl = cardView.layer();
+    cl.setShadowColor_(cls("UIColor").blackColor().CGColor());
+    cl.setShadowOffset_([0, 10]);
+    cl.setShadowRadius_(22);
+    cl.setShadowOpacity_(idleSpec.shadowAlpha);
+    panel.addSubview_(cardView);
 
-    // Pure OLED black fused body layer
-    bodyLayer = cls("CAShapeLayer").layer();
-    bodyLayer.setFillColor_(cls("UIColor").blackColor().CGColor());
-    bodyLayer.setStrokeColor_(null);
-    bodyLayer.setShadowColor_(cls("UIColor").blackColor().CGColor());
-    bodyLayer.setShadowOffset_([0, 6]);
-    bodyLayer.setShadowRadius_(16);
-    bodyLayer.setShadowOpacity_(0);
-    shellView.layer().addSublayer_(bodyLayer);
+    // Gliding top-left & top-right concave ears (pin automatically to cardView edges!)
+    const earSize = 10;
+    leftEarView = makeEarView(earSize, false);
+    leftEarView.setFrame_([-earSize, 0, earSize, earSize]);
+    leftEarView.setAutoresizingMask_(4); // FlexibleRightMargin (stays pinned to left)
+    cardView.addSubview_(leftEarView);
 
-    // Subtle Apple OLED glass rim along the sides & bottom U-contour (never top edge)
-    rimLayer = cls("CAShapeLayer").layer();
-    const rimUI = rgba(1, 1, 1, 1);
-    retained.colors.push(rimUI);
-    rimLayer.setFillColor_(null);
-    rimLayer.setStrokeColor_(rimUI.CGColor());
-    const scale = (typeof device === "object" && device && Number(device.scale)) || 3;
-    rimLayer.setLineWidth_(Math.max(0.66, 2 / scale));
-    rimLayer.setLineCap_("round");
-    rimLayer.setOpacity_(0);
-    shellView.layer().addSublayer_(rimLayer);
+    rightEarView = makeEarView(earSize, true);
+    rightEarView.setFrame_([idleSpec.w, 0, earSize, earSize]);
+    rightEarView.setAutoresizingMask_(1); // FlexibleLeftMargin (stays pinned to right)
+    cardView.addSubview_(rightEarView);
 
-    // Clipped content host sits inside shellView and holds labels, icons and controls
-    contentHost = cls("UIView").alloc().initWithFrame_([0, 0, metrics.screenW, metrics.notchH]);
-    contentHost.setBackgroundColor_(cls("UIColor").clearColor());
-    contentHost.setClipsToBounds_(true);
-    shellView.addSubview_(contentHost);
+    // Opaque pure-OLED black backing view (hit-testable by backboardd + continuous corners)
+    bgView = cls("UIView").alloc().initWithFrame_([0, 0, idleSpec.w, idleSpec.h]);
+    bgView.setBackgroundColor_(cls("UIColor").blackColor());
+    bgView.setClipsToBounds_(true);
+    bgView.setAutoresizingMask_(18);
+    const bgl = bgView.layer();
+    bgl.setCornerRadius_(idleSpec.r);
+    try { if (supports(bgl, "setCornerCurve:")) bgl.setCornerCurve_("continuous"); } catch (e) {}
+    try { if (supports(bgl, "setMaskedCorners:")) bgl.setMaskedCorners_(12); } catch (e) {} // bottom-left | bottom-right
+    cardView.addSubview_(bgView);
 
-    // Clip content strictly to the OLED shape so nothing ever bleeds outside the curves
-    contentMask = cls("CAShapeLayer").layer();
-    contentMask.setFillColor_(cls("UIColor").blackColor().CGColor());
-    safely("content mask", () => contentHost.layer().setMask_(contentMask));
+    // Clipped OLED bottom/side glass rim (shifted -2pt up so top edge stays pure fused black)
+    rimView = cls("UIView").alloc().initWithFrame_([0, -2, idleSpec.w, idleSpec.h + 2]);
+    rimView.setBackgroundColor_(cls("UIColor").clearColor());
+    rimView.setUserInteractionEnabled_(false);
+    rimView.setAutoresizingMask_(18);
+    rimView.setAlpha_(idleSpec.rimAlpha);
+    const rimColor = rgba(1, 1, 1, 1);
+    retained.colors.push(rimColor);
+    const rl = rimView.layer();
+    rl.setBorderWidth_(0.75);
+    rl.setBorderColor_(rimColor.CGColor());
+    rl.setCornerRadius_(idleSpec.r);
+    try { if (supports(rl, "setCornerCurve:")) rl.setCornerCurve_("continuous"); } catch (e) {}
+    try { if (supports(rl, "setMaskedCorners:")) rl.setMaskedCorners_(12); } catch (e) {}
+    bgView.addSubview_(rimView);
 
-    // Attach gestures directly to shellView (resident mode)
-    if (actionTarget) {
-      safely("tap gesture", () => {
-        const tap = cls("UITapGestureRecognizer").alloc().initWithTarget_action_(actionTarget, "cv_tap:");
-        try { if (supports(tap, "setCancelsTouchesInView:")) tap.setCancelsTouchesInView_(false); } catch (e) {}
-        shellView.addGestureRecognizer_(tap);
+    // Interactive content container
+    contentView = cls("UIView").alloc().initWithFrame_([0, 0, idleSpec.w, idleSpec.h]);
+    contentView.setBackgroundColor_(cls("UIColor").clearColor());
+    contentView.setAutoresizingMask_(18);
+    bgView.addSubview_(contentView);
+
+    // Full-pill cover UIButton sits in panel (outside bgView's clip rect!) so even
+    // Hidden idle mode gets a generous live capacitive touch lip below y=32.
+    pillTapBtn = cls("UIButton").alloc().initWithFrame_([initRect[0], 0, idleSpec.w, Math.max(idleSpec.h + 8, 54)]);
+    pillTapBtn.setBackgroundColor_(rgba(0, 0, 0, 0.015));
+    if (hasInteractivePanel) {
+      safely("pill tap wire", () => {
+        pillTapBtn.addTarget_action_forControlEvents_(panel, "cv_pillTap:", 64);
+        pillTapBtn.addTarget_action_forControlEvents_(panel, "cv_pillDown:", 1);
+        pillTapBtn.addTarget_action_forControlEvents_(panel, "cv_pillUp:", 448);
       });
-      safely("hold gesture", () => {
-        const hold = cls("UILongPressGestureRecognizer").alloc().initWithTarget_action_(actionTarget, "cv_hold:");
-        hold.setMinimumPressDuration_(0.42);
-        try { if (supports(hold, "setCancelsTouchesInView:")) hold.setCancelsTouchesInView_(false); } catch (e) {}
-        shellView.addGestureRecognizer_(hold);
+    }
+    panel.addSubview_(pillTapBtn);
+
+    // Swipe & long-press gestures on panel so gestures work cleanly on pill, cards & expanded hub
+    if (hasInteractivePanel) {
+      const addSwipe = (dir, sel) => safely("swipe " + sel, () => {
+        const g = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(panel, sel);
+        g.setDirection_(dir);
+        try { if (supports(g, "setCancelsTouchesInView:")) g.setCancelsTouchesInView_(false); } catch (e) {}
+        panel.addGestureRecognizer_(g);
       });
-      safely("swipe up gesture", () => {
-        const up = cls("UISwipeGestureRecognizer").alloc().initWithTarget_action_(actionTarget, "cv_swipeUp:");
-        up.setDirection_(4); // UISwipeGestureRecognizerDirectionUp
-        try { if (supports(up, "setCancelsTouchesInView:")) up.setCancelsTouchesInView_(false); } catch (e) {}
-        shellView.addGestureRecognizer_(up);
+      addSwipe(4, "cv_swipeUp:");
+      addSwipe(8, "cv_swipeDown:");
+      addSwipe(2, "cv_swipeLeft:");
+      addSwipe(1, "cv_swipeRight:");
+      safely("hold", () => {
+        const h = cls("UILongPressGestureRecognizer").alloc().initWithTarget_action_(panel, "cv_hold:");
+        h.setMinimumPressDuration_(0.42);
+        try { if (supports(h, "setCancelsTouchesInView:")) h.setCancelsTouchesInView_(false); } catch (e) {}
+        panel.addGestureRecognizer_(h);
       });
     }
 
-    // Initialize to exact hardware notch silhouette
-    const idleSpec = coveStateSpec("idle", metrics);
-    applyStaticShape(idleSpec, metrics, 0);
-    currentSpec = idleSpec;
-    updateWindowBoundsForSpec(idleSpec, metrics, true);
+    currentSpec = coveStateSpec("idle", metrics, "Hidden");
+    settleWindowTight(currentSpec, metrics);
+    if (idleSpec.showHandle) {
+      // Smoothly pop the subtle notch handle out from the hardware cutout on startup
+      win.setHidden_(true);
+      after(0.18, () => { if (on) morphTo("idle", true); });
+    } else {
+      currentSpec = idleSpec;
+      settleWindowTight(idleSpec, metrics);
+      renderContent(idleSpec, metrics, true);
+    }
     return win;
   }
 
-  // ---------------- window hit-area & coordinate mapping ----------------
-  // To guarantee Cove never steals touches from status bar, Control Center or apps:
-  //   - expanded cards: full-screen window with invisible dismiss scrim behind the card.
-  //   - compact/banner/idle: window shrinks tightly around the active Cove footprint.
-  // Shell coordinates live in window-local space, shifted by winX so the notch
-  // center is always at localCx = metrics.cx - winX.
-  function windowRectForSpec(spec, metrics) {
+  // ---------------- tight pass-through window sizing ----------------
+  function tightRectForSpec(spec, metrics) {
     if (spec.fullscreenScrim) {
       return [0, 0, metrics.screenW, metrics.screenH];
-    }
-    if (spec.mode === "idle") {
-      if (!boolPref("idleShelf", true) || !hasInteractiveTarget) {
-        return [metrics.cx - spec.w / 2, 0, spec.w, spec.h];
-      }
-      const padX = 6;
-      const x = Math.max(98, Math.round(metrics.cx - spec.w / 2 - padX));
-      const w = Math.min(metrics.screenW - 2 * x, Math.round(spec.w + padX * 2));
-      return [x, 0, w, Math.round(spec.h + 8)];
     }
     const padX = spec.ear + 4;
     const x = Math.max(0, Math.round(metrics.cx - spec.w / 2 - padX));
     const w = Math.min(metrics.screenW - x, Math.round(spec.w + padX * 2));
-    const h = Math.min(metrics.screenH, Math.round(spec.h + 24));
+    const minH = spec.mode === "idle" ? 56 : 60;
+    const h = Math.min(metrics.screenH, Math.max(minH, Math.round(spec.h + 12)));
     return [x, 0, w, h];
   }
 
-  function applyStaticShape(spec, metrics, winX) {
-    const localCx = metrics.cx - winX;
-    const bodySegs = covePathSegments(localCx, spec.w, spec.h, spec.ear, spec.r);
-    const rimSegs = coveRimSegments(localCx, spec.w, spec.h, spec.ear, spec.r);
-    const bodyBezier = bezierFromSegments(bodySegs);
-    const rimBezier = bezierFromSegments(rimSegs);
-    retained.prevBodyBezier = retained.bodyBezier;
-    retained.bodyBezier = bodyBezier;
-    retained.prevRimBezier = retained.rimBezier;
-    retained.rimBezier = rimBezier;
-
-    const tx = cls("CATransaction");
-    if (tx) { tx.begin(); tx.setDisableActions_(true); }
-    bodyLayer.setPath_(bodyBezier.CGPath());
-    rimLayer.setPath_(rimBezier.CGPath());
-    rimLayer.setOpacity_(spec.rimOpacity);
-    bodyLayer.setShadowOpacity_(spec.mode === "idle" ? 0 : spec.fullscreenScrim ? 0.55 : 0.34);
-    if (contentMask) contentMask.setPath_(bodyBezier.CGPath());
-    if (tx) tx.commit();
-  }
-
-  function updateWindowBoundsForSpec(spec, metrics, immediate) {
+  function settleWindowTight(spec, metrics) {
     if (!win) return;
     if (state.landscape && boolPref("hideLandscape", true)) {
       win.setHidden_(true);
       return;
     }
-    const idleHidden = spec.mode === "idle" && (!boolPref("idleShelf", true) || !hasInteractiveTarget);
-    if (idleHidden) {
+    if (spec.mode === "idle" && !spec.showHandle && !hasInteractivePanel) {
       win.setUserInteractionEnabled_(false);
       win.setHidden_(true);
       return;
     }
 
-    const rect = windowRectForSpec(spec, metrics);
-    const winX = rect[0];
-    currentWindowRect = rect;
-    win.setFrame_(rect);
+    const tight = tightRectForSpec(spec, metrics);
+    const winX = tight[0];
+    const localCardX = metrics.cx - spec.w / 2 - winX;
+
+    const tx = cls("CATransaction");
+    if (tx) { tx.begin(); tx.setDisableActions_(true); }
+    win.setFrame_(tight);
+    currentWindowRect = tight;
     win.setHidden_(false);
-    win.setUserInteractionEnabled_(
-      spec.mode === "idle" ? (boolPref("idleShelf", true) && hasInteractiveTarget) : !!spec.interactive
-    );
-    scrimBtn.setFrame_([0, 0, rect[2], rect[3]]);
+    win.setUserInteractionEnabled_(!!spec.interactive && hasInteractivePanel);
+    panel.setFrame_([0, 0, tight[2], tight[3]]);
+    scrimBtn.setFrame_([0, 0, tight[2], tight[3]]);
     scrimBtn.setHidden_(!spec.fullscreenScrim);
-    shellView.setFrame_([0, 0, rect[2], Math.min(rect[3], spec.h + 24)]);
-    contentHost.setFrame_([0, 0, rect[2], Math.min(rect[3], spec.h + 4)]);
-    if (immediate) applyStaticShape(spec, metrics, winX);
+    scrimBtn.setAlpha_(spec.fullscreenScrim ? 1 : 0);
+    cardView.setTransform_([1, 0, 0, 1, 0, 0]);
+    cardView.setFrame_([localCardX, 0, spec.w, spec.h]);
+    bgView.setFrame_([0, 0, spec.w, spec.h]);
+    rimView.setFrame_([0, -2, spec.w, spec.h + 2]);
+    contentView.setFrame_([0, 0, spec.w, spec.h]);
+    pillTapBtn.setFrame_([localCardX, 0, spec.w, Math.max(spec.h + 8, tight[3] - 2)]);
+    pillTapBtn.setHidden_(!spec.pillCover || !hasInteractivePanel);
+    leftEarView.setFrame_([-10, 0, 10, 10]);
+    rightEarView.setFrame_([spec.w, 0, 10, 10]);
+    bgView.layer().setCornerRadius_(spec.r);
+    rimView.layer().setCornerRadius_(spec.r);
+    rimView.setAlpha_(spec.rimAlpha);
+    cardView.layer().setShadowOpacity_(spec.shadowAlpha);
+    if (tx) tx.commit();
   }
 
-  // ---------------- Core Animation spring morph ----------------
-  function animateSpringLayer(layer, keyPath, fromVal, toVal, spring, key) {
-    const AnimCls = cls("CASpringAnimation");
-    if (!AnimCls) return;
-    const anim = AnimCls.animationWithKeyPath_(keyPath);
-    anim.setMass_(spring.mass);
-    anim.setStiffness_(spring.stiffness);
-    anim.setDamping_(spring.damping);
-    anim.setInitialVelocity_(0);
-    if (fromVal !== undefined && fromVal !== null) anim.setFromValue_(fromVal);
-    anim.setToValue_(toVal);
-    const settling = read(anim, "settlingDuration");
-    anim.setDuration_(settling && Number(settling) > 0.1 ? Math.min(0.9, Number(settling)) : spring.duration);
-    try { anim.setFillMode_("both"); } catch (e) {}
-    anim.setRemovedOnCompletion_(true);
-    layer.addAnimation_forKey_(anim, key || keyPath);
-  }
-
-  function morphTo(nextMode, forceContentRebuild) {
+  // ---------------- animated spring morph (real pop-in & pop-out!) ----------------
+  function morphTo(nextMode, forceContent) {
     if (!on) return;
     if (!ensureWindow()) return;
 
     const metrics = currentMetrics();
-    const nextSpec = coveStateSpec(nextMode, metrics);
-    const prevSpec = currentSpec || coveStateSpec("idle", metrics);
-    const sameMode = prevSpec.mode === nextSpec.mode;
+    const restStyle = prefVal("restingStyle", "Handle");
+    const nextSpec = coveStateSpec(nextMode, metrics, restStyle);
+    const prevSpec = currentSpec || coveStateSpec("idle", metrics, restStyle);
 
     if (state.landscape && boolPref("hideLandscape", true)) {
       state.mode = nextMode;
@@ -961,129 +1193,154 @@ function installCove() {
       return;
     }
 
+    const sameMode = prevSpec.mode === nextSpec.mode;
+    const sameGeom = sameMode && Math.abs(prevSpec.w - nextSpec.w) < 0.5 && Math.abs(prevSpec.h - nextSpec.h) < 0.5;
+    const wasHidden = !!read(win, "isHidden");
+
+    if (sameGeom && !wasHidden) {
+      state.mode = nextMode;
+      currentSpec = nextSpec;
+      renderContent(nextSpec, metrics, !!forceContent);
+      return;
+    }
+
     const token = ++morphGen;
     shrinkToken++;
     const expanding = (nextSpec.w * nextSpec.h) >= (prevSpec.w * prevSpec.h);
-    const spring = coveSpringParams(prefVal("feel", "Fluid"), expanding);
+    const sp = coveSpringParams(prefVal("feel", "Bouncy"), expanding);
 
-    // During any animated transition, work in full-width window space so the
-    // Bezier curve never gets clipped mid-spring; shrink tightly once settled.
-    const transH = nextSpec.fullscreenScrim
+    // Move window into full-width screen-aligned space (winX = 0) before starting
+    // the UIKit spring so nothing clips mid-bounce, shifting cardView seamlessly.
+    const transH = nextSpec.fullscreenScrim || prevSpec.fullscreenScrim
       ? metrics.screenH
-      : Math.max(prevSpec.h, nextSpec.h) + 32;
+      : Math.max(prevSpec.h, nextSpec.h, 64) + 34;
     const prevWinX = currentWindowRect ? currentWindowRect[0] : 0;
 
-    // Sample current visual geometry before resizing the window so interruptions
-    // start from the live shape without a single frame of jump.
-    const startW = prevSpec.w;
-    const startH = prevSpec.h;
-    const startEar = prevSpec.ear;
-    const startR = prevSpec.r;
-
-    const useFullWidth = nextSpec.fullscreenScrim || !sameMode;
-    const activeRect = useFullWidth
-      ? [0, 0, metrics.screenW, transH]
-      : windowRectForSpec(nextSpec, metrics);
-    const activeWinX = activeRect[0];
-    const localCx = metrics.cx - activeWinX;
-
-    // Prepare window before starting spring
-    win.setHidden_(false);
-    win.setFrame_(activeRect);
-    currentWindowRect = activeRect;
-    win.setUserInteractionEnabled_(
-      nextSpec.mode === "idle" ? (boolPref("idleShelf", true) && hasInteractiveTarget) : !!nextSpec.interactive
-    );
-    scrimBtn.setFrame_([0, 0, activeRect[2], activeRect[3]]);
-    scrimBtn.setHidden_(!nextSpec.fullscreenScrim);
-    shellView.setFrame_([0, 0, activeRect[2], Math.min(activeRect[3], Math.max(startH, nextSpec.h) + 24)]);
-    contentHost.setFrame_([0, 0, activeRect[2], Math.min(activeRect[3], Math.max(startH, nextSpec.h) + 4)]);
-
-    const fromBodyBezier = bezierFromSegments(covePathSegments(localCx, startW, startH, startEar, startR));
-    const toBodyBezier = bezierFromSegments(covePathSegments(localCx, nextSpec.w, nextSpec.h, nextSpec.ear, nextSpec.r));
-    const fromRimBezier = bezierFromSegments(coveRimSegments(localCx, startW, startH, startEar, startR));
-    const toRimBezier = bezierFromSegments(coveRimSegments(localCx, nextSpec.w, nextSpec.h, nextSpec.ear, nextSpec.r));
-
-    // If interrupting mid-flight in the same coordinate space, prefer live presentation path.
-    let liveFromBody = fromBodyBezier.CGPath();
-    let liveFromRim = fromRimBezier.CGPath();
-    if (prevWinX === activeWinX) {
-      safely("presentation path", () => {
-        const pb = read(bodyLayer, "presentationLayer");
-        const pr = read(rimLayer, "presentationLayer");
-        if (pb) { const p = read(pb, "path"); if (p) liveFromBody = p; }
-        if (pr) { const p = read(pr, "path"); if (p) liveFromRim = p; }
-      });
-    }
-
-    retained.prevBodyBezier = fromBodyBezier;
-    retained.bodyBezier = toBodyBezier;
-    retained.prevRimBezier = fromRimBezier;
-    retained.rimBezier = toRimBezier;
-
-    const toBodyCG = toBodyBezier.CGPath();
-    const toRimCG = toRimBezier.CGPath();
-    const targetShadow = nextSpec.mode === "idle" ? 0 : nextSpec.fullscreenScrim ? 0.55 : 0.34;
+    const startRect = wasHidden
+      ? [metrics.cx - metrics.notchW / 2, 0, metrics.notchW, metrics.notchH]
+      : [metrics.cx - prevSpec.w / 2, 0, prevSpec.w, prevSpec.h];
+    const targetRect = [metrics.cx - nextSpec.w / 2, 0, nextSpec.w, nextSpec.h];
 
     const tx = cls("CATransaction");
     if (tx) { tx.begin(); tx.setDisableActions_(true); }
-    bodyLayer.setPath_(toBodyCG);
-    rimLayer.setPath_(toRimCG);
-    rimLayer.setOpacity_(nextSpec.rimOpacity);
-    bodyLayer.setShadowOpacity_(targetShadow);
-    if (contentMask) contentMask.setPath_(toBodyCG);
-    if (tx) tx.commit();
+    win.setFrame_([0, 0, metrics.screenW, transH]);
+    currentWindowRect = [0, 0, metrics.screenW, transH];
+    win.setUserInteractionEnabled_(!!nextSpec.interactive && hasInteractivePanel);
+    panel.setFrame_([0, 0, metrics.screenW, transH]);
+    scrimBtn.setFrame_([0, 0, metrics.screenW, transH]);
+    if (nextSpec.fullscreenScrim) scrimBtn.setHidden_(false);
 
-    if (!sameMode) {
-      animateSpringLayer(bodyLayer, "path", liveFromBody, toBodyCG, spring, "coveMorphBody");
-      animateSpringLayer(rimLayer, "path", liveFromRim, toRimCG, spring, "coveMorphRim");
-      animateSpringLayer(rimLayer, "opacity", prevSpec.rimOpacity, nextSpec.rimOpacity, spring, "coveMorphRimOp");
-      animateSpringLayer(bodyLayer, "shadowOpacity",
-        prevSpec.mode === "idle" ? 0 : 0.34, targetShadow, spring, "coveMorphShadow");
-      if (contentMask) {
-        animateSpringLayer(contentMask, "path", liveFromBody, toBodyCG, spring, "coveMorphMask");
-      }
+    if (wasHidden) {
+      // Frame 0 tucked inside physical hardware notch so pop-in visibly blooms out!
+      cardView.setTransform_([0.88, 0, 0, 0.85, 0, -4]);
+      cardView.setFrame_(startRect);
+      bgView.setFrame_([0, 0, startRect[2], startRect[3]]);
+      rimView.setFrame_([0, -2, startRect[2], startRect[3] + 2]);
+      contentView.setFrame_([0, 0, startRect[2], startRect[3]]);
+      leftEarView.setFrame_([-10, 0, 10, 10]);
+      rightEarView.setFrame_([startRect[2], 0, 10, 10]);
+      bgView.layer().setCornerRadius_(18);
+      rimView.layer().setCornerRadius_(18);
+      rimView.setAlpha_(0);
+      contentView.setAlpha_(0);
+      scrimBtn.setAlpha_(0);
+      win.setHidden_(false);
+    } else if (prevWinX !== 0) {
+      // Re-anchor current card position from previous tight window into winX = 0 without jumping
+      const curF = read(cardView, "frame") || startRect;
+      cardView.setFrame_([curF[0] + prevWinX, curF[1], curF[2], curF[3]]);
     }
+    if (tx) tx.commit();
 
     state.mode = nextMode;
     currentSpec = nextSpec;
 
-    // Rebuild interior content when mode or signature changes
-    renderContent(nextSpec, metrics, localCx, !sameMode, forceContentRebuild);
+    const fromW = startRect[2], fromH = startRect[3];
+    const fromR = wasHidden ? 18 : prevSpec.r;
+    const fromRim = wasHidden ? 0 : prevSpec.rimAlpha;
 
-    // After the spring settles, shrink the window frame tightly around non-fullscreen
-    // states so apps and status bar stay 100% pass-through.
-    if (!nextSpec.fullscreenScrim) {
-      const sTok = ++shrinkToken;
-      const settle = sameMode ? 0.02 : (spring.duration + 0.08);
-      after(settle, () => {
-        if (!on || token !== morphGen || sTok !== shrinkToken) return;
-        const m = currentMetrics();
-        const cur = currentSpec;
-        if (!cur || cur.fullscreenScrim) return;
-        const tight = windowRectForSpec(cur, m);
-        if (tight[0] !== activeWinX || tight[2] !== activeRect[2] || tight[3] !== activeRect[3] || cur.mode === "idle") {
-          const tx2 = cls("CATransaction");
-          if (tx2) { tx2.begin(); tx2.setDisableActions_(true); }
-          updateWindowBoundsForSpec(cur, m, true);
-          if (cur.mode !== "idle") {
-            renderContent(cur, m, m.cx - tight[0], false, true);
-          }
-          if (tx2) tx2.commit();
-        }
+    // Build target interior immediately at target dimensions and bloom symmetrically from notch center
+    contentView.setFrame_([0, 0, nextSpec.w, nextSpec.h]);
+    pillTapBtn.setFrame_([targetRect[0], 0, nextSpec.w, Math.max(nextSpec.h + 8, 56)]);
+    pillTapBtn.setHidden_(!nextSpec.pillCover || !hasInteractivePanel);
+    renderContent(nextSpec, metrics, true);
+    if (!sameMode) {
+      contentView.setAlpha_(0);
+      const dxInit = Math.round(-(nextSpec.w - fromW) * 0.22);
+      contentView.setTransform_([0.90, 0, 0, 0.90, dxInit, -8]);
+    }
+
+    const runSpring = () => {
+      if (!on || token !== morphGen) return;
+      const didUIKit = springAnimate(sp.duration, sp.dampingRatio, sp.velocity, () => {
+        cardView.setTransform_([1, 0, 0, 1, 0, 0]);
+        cardView.setFrame_(targetRect);
+        bgView.setFrame_([0, 0, nextSpec.w, nextSpec.h]);
+        rimView.setFrame_([0, -2, nextSpec.w, nextSpec.h + 2]);
+        leftEarView.setFrame_([-10, 0, 10, 10]);
+        rightEarView.setFrame_([nextSpec.w, 0, 10, 10]);
+        bgView.layer().setCornerRadius_(nextSpec.r);
+        rimView.layer().setCornerRadius_(nextSpec.r);
+        rimView.setAlpha_(nextSpec.rimAlpha);
+        cardView.layer().setShadowOpacity_(nextSpec.shadowAlpha);
+        scrimBtn.setAlpha_(nextSpec.fullscreenScrim ? 1 : 0);
+        contentView.setAlpha_(nextSpec.mode === "idle" && !nextSpec.showHandle ? 0 : 1);
+        contentView.setTransform_([1, 0, 0, 1, 0, 0]);
       });
+
+      // If UIKit spring block wasn't used, attach scalar Core Animation springs directly
+      // (plain NSNumber keypaths — 100% guaranteed smooth GPU bounce on every iOS!)
+      if (!didUIKit) {
+        const cl = cardView.layer();
+        const bl = bgView.layer();
+        const rl = rimView.layer();
+        const ctl = contentView.layer();
+        addScalarSpring(cl, "bounds.size.width", fromW, nextSpec.w, sp, "cW");
+        addScalarSpring(cl, "bounds.size.height", fromH, nextSpec.h, sp, "cH");
+        addScalarSpring(cl, "position.y", fromH / 2, nextSpec.h / 2, sp, "cY");
+        addScalarSpring(bl, "bounds.size.width", fromW, nextSpec.w, sp, "bW");
+        addScalarSpring(bl, "bounds.size.height", fromH, nextSpec.h, sp, "bH");
+        addScalarSpring(bl, "position.x", fromW / 2, nextSpec.w / 2, sp, "bX");
+        addScalarSpring(bl, "position.y", fromH / 2, nextSpec.h / 2, sp, "bY");
+        addScalarSpring(bl, "cornerRadius", fromR, nextSpec.r, sp, "bR");
+        addScalarSpring(rl, "cornerRadius", fromR, nextSpec.r, sp, "rR");
+        addScalarSpring(rl, "opacity", fromRim, nextSpec.rimAlpha, sp, "rO");
+        addScalarSpring(ctl, "opacity", 0, nextSpec.mode === "idle" && !nextSpec.showHandle ? 0 : 1, sp, "ctO");
+        addScalarSpring(ctl, "transform.scale", 0.90, 1.0, sp, "ctS");
+      }
+
+      // After spring settles, shrink window tightly around non-fullscreen states
+      // (or hide if idle-Hidden without touch).
+      if (!nextSpec.fullscreenScrim) {
+        const sTok = ++shrinkToken;
+        after(sp.duration + 0.06, () => {
+          if (!on || token !== morphGen || sTok !== shrinkToken) return;
+          const m2 = currentMetrics();
+          const cur = currentSpec;
+          if (!cur || cur.fullscreenScrim) return;
+          settleWindowTight(cur, m2);
+        });
+      }
+    };
+
+    if (wasHidden) {
+      // Commit Frame 0 to GPU render server first so pop-in animates smoothly!
+      safely("layoutIfNeeded", () => { if (supports(win, "layoutIfNeeded")) win.layoutIfNeeded(); });
+      after(0.02, runSpring);
+    } else {
+      runSpring();
     }
   }
 
-  // ---------------- UI element builders ----------------
-  function clearContentHost() {
+  // ---------------- UI building blocks ----------------
+  function clearContent() {
     liveProgressFill = null;
     liveElapsedLabel = null;
     liveRemainLabel = null;
-    liveSpeedLabel = null;
-    liveBatteryLabel = null;
-    if (!contentHost) return;
-    const subs = safely("subviews", () => read(contentHost, "subviews")) || [];
+    liveTimerLabel = null;
+    liveTimerFill = null;
+    if (!contentView) return;
+    const subs = safely("subviews", () => read(contentView, "subviews")) || [];
     for (let i = subs.length - 1; i >= 0; i--) {
       safely("remove subview", () => subs[i].removeFromSuperview());
     }
@@ -1096,14 +1353,16 @@ function installCove() {
     lbl.setTextColor_(color || cls("UIColor").whiteColor());
     if (align !== undefined) lbl.setTextAlignment_(align);
     lbl.setNumberOfLines_(lines === undefined ? 1 : lines);
-    try { lbl.setLineBreakMode_(4); } catch (e) {} // TruncatingTail
+    lbl.setUserInteractionEnabled_(false);
+    try { lbl.setLineBreakMode_(4); } catch (e) {}
     parent.addSubview_(lbl);
     return lbl;
   }
 
-  function addSymbolView(parent, frame, name, ptSize, weightCode, tintColor) {
+  function addSymbol(parent, frame, name, ptSize, weightCode, tintColor) {
     const iv = cls("UIImageView").alloc().initWithFrame_(frame);
-    iv.setContentMode_(1); // ScaleAspectFit
+    iv.setContentMode_(1);
+    iv.setUserInteractionEnabled_(false);
     const img = symbolImage(name, ptSize, weightCode);
     if (img) iv.setImage_(img);
     if (tintColor) iv.setTintColor_(tintColor);
@@ -1111,8 +1370,9 @@ function installCove() {
     return iv;
   }
 
-  function addRoundedView(parent, frame, bgColor, radius, borderAlpha) {
+  function addRounded(parent, frame, bgColor, radius, borderAlpha) {
     const v = cls("UIView").alloc().initWithFrame_(frame);
+    v.setUserInteractionEnabled_(false);
     if (bgColor) v.setBackgroundColor_(bgColor);
     const L = v.layer();
     if (radius > 0) {
@@ -1129,14 +1389,14 @@ function installCove() {
     return v;
   }
 
-  function addPillButton(parent, frame, tag, title, symbolName, bgColor, fgColor, radius) {
+  function addPillBtn(parent, frame, tag, title, symbolName, bgColor, fgColor, radius, fontSize) {
     const btn = cls("UIButton").alloc().initWithFrame_(frame);
     btn.setBackgroundColor_(bgColor || rgba(1, 1, 1, 0.12));
     const L = btn.layer();
     L.setCornerRadius_(radius !== undefined ? radius : frame[3] / 2);
     try { if (supports(L, "setCornerCurve:")) L.setCornerCurve_("continuous"); } catch (e) {}
     if (symbolName) {
-      const img = symbolImage(symbolName, title ? 14 : Math.round(frame[3] * 0.44), 6);
+      const img = symbolImage(symbolName, title ? 13 : Math.round(frame[3] * 0.44), 6);
       if (img) {
         btn.setImage_forState_(img, 0);
         btn.setTintColor_(fgColor || cls("UIColor").whiteColor());
@@ -1146,14 +1406,13 @@ function installCove() {
       btn.setTitle_forState_(symbolName ? (" " + title) : title, 0);
       btn.setTitleColor_forState_(fgColor || cls("UIColor").whiteColor(), 0);
       const tl = read(btn, "titleLabel");
-      if (tl) tl.setFont_(makeFont(13, "semibold"));
+      if (tl) tl.setFont_(makeFont(fontSize || 12.5, "semibold"));
     }
     wireButton(btn, tag);
     parent.addSubview_(btn);
     return btn;
   }
 
-  // GPU-driven animated equalizer waveform (zero JS timer cost!)
   function addWaveform(parent, x, y, w, h, accentArr, playing) {
     const host = cls("UIView").alloc().initWithFrame_([x, y, w, h]);
     host.setBackgroundColor_(cls("UIColor").clearColor());
@@ -1163,7 +1422,7 @@ function installCove() {
     const bars = 5;
     const gap = Math.max(1.8, w * 0.09);
     const barW = Math.max(2, (w - gap * (bars - 1)) / bars);
-    const colorUI = rgbArr(accentArr, playing ? 1 : 0.45);
+    const colorUI = rgbArr(accentArr, playing ? 1 : 0.42);
     retained.colors.push(colorUI);
     const cg = colorUI.CGColor();
 
@@ -1178,8 +1437,7 @@ function installCove() {
 
     for (let i = 0; i < bars; i++) {
       const bar = cls("CALayer").layer();
-      const bx = i * (barW + gap);
-      bar.setFrame_([bx, 0, barW, h]);
+      bar.setFrame_([i * (barW + gap), 0, barW, h]);
       bar.setCornerRadius_(barW / 2);
       bar.setBackgroundColor_(cg);
       if (playing) {
@@ -1198,65 +1456,87 @@ function installCove() {
     return host;
   }
 
-  function addArtworkView(parent, frame, radius, accentArr) {
-    const box = addRoundedView(parent, frame, rgbArr(accentArr, 0.28), radius, 0.14);
+  function addArtwork(parent, frame, radius, accentArr) {
+    const box = addRounded(parent, frame, rgbArr(accentArr, 0.28), radius, 0.16);
     box.setClipsToBounds_(true);
     if (state.media.hasArtwork && retained.artworkImage) {
       const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, frame[2], frame[3]]);
-      iv.setContentMode_(2); // ScaleAspectFill
+      iv.setContentMode_(2);
       iv.setImage_(retained.artworkImage);
+      iv.setUserInteractionEnabled_(false);
       box.addSubview_(iv);
     } else {
       const pad = Math.round(frame[2] * 0.24);
-      addSymbolView(
-        box,
-        [pad, pad, frame[2] - pad * 2, frame[3] - pad * 2],
-        "music.note",
-        Math.round(frame[2] * 0.46),
-        6,
-        rgbArr(accentArr, 1)
-      );
+      addSymbol(box, [pad, pad, frame[2] - pad * 2, frame[3] - pad * 2], "music.note",
+        Math.round(frame[2] * 0.46), 6, rgbArr(accentArr, 1));
     }
     return box;
   }
 
-  function addGrabber(parent, localCx, totalH) {
-    addRoundedView(parent, [localCx - 18, totalH - 9, 36, 3.5], rgba(1, 1, 1, 0.22), 1.75, 0);
+  function addGrabber(parent, w, h) {
+    addRounded(parent, [w / 2 - 18, h - 9, 36, 3.5], rgba(1, 1, 1, 0.24), 1.75, 0);
   }
 
   function addBellShake(view) {
     safely("bell shake", () => {
       const anim = cls("CAKeyframeAnimation").animationWithKeyPath_("transform.rotation.z");
-      anim.setValues_([0, -0.32, 0.28, -0.20, 0.14, -0.06, 0]);
+      anim.setValues_([0, -0.34, 0.28, -0.22, 0.14, -0.06, 0]);
       anim.setKeyTimes_([0, 0.15, 0.32, 0.50, 0.68, 0.84, 1]);
-      anim.setDuration_(0.55);
+      anim.setDuration_(0.56);
       view.layer().addAnimation_forKey_(anim, "bellShake");
     });
   }
 
-  function animateContentReveal(wrap) {
-    safely("content reveal", () => {
-      const layer = wrap.layer();
-      const op = cls("CAKeyframeAnimation").animationWithKeyPath_("opacity");
-      op.setValues_([0, 1]);
-      op.setKeyTimes_([0, 1]);
-      op.setDuration_(0.22);
-      layer.addAnimation_forKey_(op, "fadeIn");
+  // Top segmented hub tabs inside expanded cards: [Now] [Timer] [Controls] [⚙]
+  function addHubTabs(parent, w, y, activeMode) {
+    const accent = coveResolveAccent(prefVal("accent", "Auto"), state.media.bundleId);
+    const gearW = 34;
+    const gap = 6;
+    const tabAreaW = w - 36 - gearW - gap;
+    const tabW = Math.floor((tabAreaW - gap * 2) / 3);
+    const timerRunning = state.timer.running || state.timer.paused;
+    const timerTitle = timerRunning ? coveFormatDuration(liveTimerRemaining()) : "Timer";
 
-      const sc = cls("CASpringAnimation").animationWithKeyPath_("transform.scale");
-      sc.setMass_(1.0);
-      sc.setStiffness_(360);
-      sc.setDamping_(28);
-      sc.setFromValue_(0.90);
-      sc.setToValue_(1.0);
-      sc.setDuration_(0.36);
-      layer.addAnimation_forKey_(sc, "scaleIn");
-    });
+    const tabs = [
+      { tag: TAB_MEDIA, mode: "expanded-media", title: "Now", icon: "music.note" },
+      { tag: TAB_TIMER, mode: "expanded-timer", title: timerTitle, icon: "timer" },
+      { tag: TAB_CONTROLS, mode: "expanded-controls", title: "Controls", icon: "slider.horizontal.3" }
+    ];
+
+    for (let i = 0; i < tabs.length; i++) {
+      const t = tabs[i];
+      const active = t.mode === activeMode;
+      const bg = active ? rgbArr(accent, 0.24) : rgba(1, 1, 1, 0.08);
+      const fg = active ? rgbArr(accent, 1) : rgba(1, 1, 1, 0.72);
+      addPillBtn(parent, [18 + i * (tabW + gap), y, tabW, 28], t.tag, t.title, t.icon, bg, fg, 14, 11.5);
+    }
+
+    const custActive = activeMode === "expanded-customize";
+    addPillBtn(
+      parent,
+      [w - 18 - gearW, y, gearW, 28],
+      TAB_CUSTOMIZE,
+      null,
+      "gearshape.fill",
+      custActive ? rgbArr(accent, 0.24) : rgba(1, 1, 1, 0.08),
+      custActive ? rgbArr(accent, 1) : rgba(1, 1, 1, 0.72),
+      14
+    );
   }
 
-  // ---------------- content signature & renderers ----------------
+  // ---------------- content renderers ----------------
   function computeContentSig(spec) {
-    const parts = [spec.mode, Math.round(spec.w), Math.round(spec.h)];
+    const tRem = Math.ceil(liveTimerRemaining());
+    const parts = [
+      spec.mode,
+      Math.round(spec.w),
+      Math.round(spec.h),
+      prefVal("accent", "Auto"),
+      prefVal("restingStyle", "Handle"),
+      prefVal("feel", "Bouncy"),
+      numPref("widthAdjust", 0, -20, 20),
+      numPref("dropAdjust", 0, -6, 10)
+    ];
     if (spec.mode === "compact" || spec.mode === "expanded-media") {
       parts.push(
         state.mediaActive ? 1 : 0,
@@ -1265,435 +1545,551 @@ function installCove() {
         state.media.artist,
         state.media.bundleId,
         state.media.artworkKey,
-        state.flashlightLevel
+        state.flashlightLevel,
+        state.timer.running ? tRem : (state.timer.paused ? ("p" + tRem) : 0)
+      );
+    } else if (spec.mode === "expanded-timer" || spec.mode === "timer-ring") {
+      parts.push(state.timer.running ? 1 : 0, state.timer.paused ? 1 : 0, state.timer.ringing ? 1 : 0, state.timer.totalSec);
+    } else if (spec.mode === "expanded-controls") {
+      parts.push(
+        state.flashlightLevel,
+        state.ringerMuted ? 1 : 0,
+        Math.round(state.brightness * 4),
+        state.batteryPct,
+        state.batteryState,
+        state.audioRouteName
       );
     } else if (spec.mode === "expanded-flashlight") {
-      parts.push(state.flashlightLevel);
+      parts.push(state.flashlightLevel, state.mediaActive ? 1 : 0);
     } else if (spec.mode === "banner" || spec.mode === "expanded-notification") {
       const b = state.banner;
       parts.push(b ? [b.id, b.title, b.message, b.bundleId].join(":") : "");
     } else if (spec.mode === "hud" || spec.mode === "hud-compact") {
       const h = state.hud;
-      parts.push(h ? [h.kind, h.title, h.subtitle, h.badge, h.icon].join(":") : "");
-    } else if (spec.mode === "expanded-shelf") {
-      parts.push(
-        state.flashlightLevel,
-        state.ringerMuted ? 1 : 0,
-        state.batteryPct,
-        state.batteryState,
-        state.media.hasTrack ? state.media.title : ""
-      );
+      parts.push(h ? [h.kind, h.title, h.subtitle, h.badge, h.icon, Math.round((h.progress || 0) * 100)].join(":") : "");
     }
     return parts.join("|");
   }
 
-  function renderContent(spec, metrics, localCx, animateReveal, force) {
-    if (!contentHost) return;
+  function renderContent(spec, metrics, force) {
+    if (!contentView) return;
     const sig = computeContentSig(spec);
     if (!force && sig === currentContentSig) return;
     currentContentSig = sig;
-    retained.colors = retained.colors.slice(0, 1); // keep rim color
+    retained.colors = retained.colors.slice(0, 1);
+    clearContent();
 
-    clearContentHost();
-    if (spec.mode === "idle") return;
-
-    const x0 = localCx - spec.w / 2;
-    const y0 = metrics.contentTop;
     const w = spec.w;
     const h = spec.h;
-    const wrap = cls("UIView").alloc().initWithFrame_([0, 0, contentHost.bounds()[2], h]);
-    wrap.setBackgroundColor_(cls("UIColor").clearColor());
-    contentHost.addSubview_(wrap);
+    const y0 = metrics.contentTop;
 
-    if (spec.mode === "compact") {
-      renderCompact(wrap, x0, y0, w, h);
-    } else if (spec.mode === "hud-compact") {
-      renderHudCompact(wrap, x0, y0, w, h);
-    } else if (spec.mode === "hud") {
-      renderHudWide(wrap, x0, y0, w, h);
-    } else if (spec.mode === "banner") {
-      renderBanner(wrap, x0, y0, w, h);
-    } else if (spec.mode === "expanded-media") {
-      renderExpandedMedia(wrap, x0, y0, w, h, localCx);
-    } else if (spec.mode === "expanded-flashlight") {
-      renderExpandedFlashlight(wrap, x0, y0, w, h, localCx);
-    } else if (spec.mode === "expanded-notification") {
-      renderExpandedNotification(wrap, x0, y0, w, h, localCx);
-    } else if (spec.mode === "expanded-shelf") {
-      renderExpandedShelf(wrap, x0, y0, w, h, localCx);
+    if (spec.mode === "idle") {
+      if (spec.showHandle) {
+        // Subtle Apple hairline pill handle below physical notch so user always sees where to tap
+        addRounded(contentView, [w / 2 - 15, h - 7.5, 30, 3], rgba(1, 1, 1, 0.28), 1.5, 0);
+      }
+      return;
     }
 
-    if (animateReveal) animateContentReveal(wrap);
+    if (spec.mode === "compact") renderCompact(w, h, y0);
+    else if (spec.mode === "hud-compact") renderHudCompact(w, h, y0);
+    else if (spec.mode === "hud") renderHudWide(w, h, y0);
+    else if (spec.mode === "banner") renderBanner(w, h, y0);
+    else if (spec.mode === "timer-ring") renderTimerRing(w, h, y0);
+    else if (spec.mode === "expanded-media") renderExpandedMedia(w, h, y0);
+    else if (spec.mode === "expanded-timer") renderExpandedTimer(w, h, y0);
+    else if (spec.mode === "expanded-controls") renderExpandedControls(w, h, y0);
+    else if (spec.mode === "expanded-customize") renderExpandedCustomize(w, h, y0);
+    else if (spec.mode === "expanded-flashlight") renderExpandedFlashlight(w, h, y0);
+    else if (spec.mode === "expanded-notification") renderExpandedNotification(w, h, y0);
   }
 
-  function renderCompact(wrap, x0, y0, w, h) {
+  function renderCompact(w, h, y0) {
     const laneH = Math.max(22, h - y0 - 4);
     const cy = y0 + (laneH - 20) / 2;
     const hasMedia = state.mediaActive;
+    const hasTimer = state.timer.running || state.timer.paused;
     const hasTorch = state.flashlightLevel > 0;
-    const accent = coveAppAccent(state.media.bundleId);
+    const accent = coveResolveAccent(prefVal("accent", "Auto"), state.media.bundleId);
+    const amber = rgba(1, 0.76, 0.22, 1);
 
+    // Dual activity: Media + Timer (classic Dynamic Island split!)
+    if (hasMedia && hasTimer) {
+      addArtwork(contentView, [13, cy, 20, 20], 5, accent);
+      liveTimerLabel = addLabel(contentView, [37, cy + 1, w - 76, 18], coveFormatDuration(liveTimerRemaining()),
+        12, "mono-bold", amber, 1, 1);
+      addWaveform(contentView, w - 35, cy + 3, 22, 14, accent, state.media.playing);
+      return;
+    }
+
+    // Dual activity: Media + Flashlight
     if (hasMedia && hasTorch) {
-      // Split live activities: mini artwork left, amber torch center, live waveform right
-      addArtworkView(wrap, [x0 + 14, cy, 20, 20], 5, accent);
-      addSymbolView(wrap, [x0 + w / 2 - 9, cy + 1, 18, 18], "flashlight.on.fill", 14, 6, rgba(1, 0.78, 0.25, 1));
-      addWaveform(wrap, x0 + w - 36, cy + 3, 22, 14, accent, state.media.playing);
+      addArtwork(contentView, [13, cy, 20, 20], 5, accent);
+      addSymbol(contentView, [w / 2 - 9, cy + 1, 18, 18], "flashlight.on.fill", 14, 6, amber);
+      addWaveform(contentView, w - 35, cy + 3, 22, 14, accent, state.media.playing);
       return;
     }
 
+    // Timer compact chin
+    if (hasTimer) {
+      addSymbol(contentView, [14, cy + 1, 18, 18], "timer", 14, 6, amber);
+      liveTimerLabel = addLabel(contentView, [38, cy + 1, w - 54, 18], coveFormatDuration(liveTimerRemaining()),
+        13, "mono-bold", amber, 2, 1);
+      // Slim amber progress strip near bottom edge
+      liveTimerTrackW = w - 34;
+      const track = addRounded(contentView, [17, h - 6, liveTimerTrackW, 2.5], rgba(1, 0.76, 0.22, 0.22), 1.25, 0);
+      track.setClipsToBounds_(true);
+      const ratio = state.timer.totalSec > 0 ? coveClamp(liveTimerRemaining() / state.timer.totalSec, 0, 1) : 0;
+      liveTimerFill = addRounded(track, [0, 0, Math.max(4, Math.round(liveTimerTrackW * ratio)), 2.5], amber, 1.25, 0);
+      return;
+    }
+
+    // Now Playing compact chin
     if (hasMedia) {
-      addArtworkView(wrap, [x0 + 13, cy, 20, 20], 5, accent);
-      const titleX = x0 + 39;
-      const titleW = Math.max(40, w - 78);
-      addLabel(
-        wrap,
-        [titleX, cy + 1, titleW, 18],
-        state.media.title || "Now Playing",
-        11.5,
-        "semibold",
-        rgba(1, 1, 1, 0.92),
-        0,
-        1
-      );
-      addWaveform(wrap, x0 + w - 35, cy + 3, 22, 14, accent, state.media.playing);
+      addArtwork(contentView, [13, cy, 20, 20], 5, accent);
+      addLabel(contentView, [39, cy + 1, Math.max(40, w - 78), 18], state.media.title || "Now Playing",
+        11.5, "semibold", rgba(1, 1, 1, 0.94), 0, 1);
+      addWaveform(contentView, w - 35, cy + 3, 22, 14, accent, state.media.playing);
       return;
     }
 
-    // Flashlight-only compact chin
-    addSymbolView(wrap, [x0 + 15, cy + 1, 18, 18], "flashlight.on.fill", 14, 6, rgba(1, 0.78, 0.25, 1));
-    addLabel(wrap, [x0 + 37, cy + 1, w - 84, 18], "Flashlight", 12, "semibold", rgba(1, 1, 1, 0.92), 0, 1);
-    // 4 subtle brightness dots on right
+    // Flashlight compact chin
+    addSymbol(contentView, [14, cy + 1, 18, 18], "flashlight.on.fill", 14, 6, amber);
+    addLabel(contentView, [36, cy + 1, w - 82, 18], "Flashlight", 12, "semibold", rgba(1, 1, 1, 0.94), 0, 1);
     for (let i = 0; i < 4; i++) {
-      const lit = i < state.flashlightLevel;
-      addRoundedView(
-        wrap,
-        [x0 + w - 42 + i * 7, cy + 7.5, 4.5, 4.5],
-        lit ? rgba(1, 0.78, 0.25, 1) : rgba(1, 1, 1, 0.22),
-        2.25,
-        0
-      );
+      addRounded(contentView, [w - 42 + i * 7, cy + 7.5, 4.5, 4.5],
+        i < state.flashlightLevel ? amber : rgba(1, 1, 1, 0.22), 2.25, 0);
     }
   }
 
-  function renderHudCompact(wrap, x0, y0, w, h) {
+  function renderHudCompact(w, h, y0) {
     const hud = state.hud;
     if (!hud) return;
-    const laneH = Math.max(22, h - y0 - 4);
-    const cy = y0 + (laneH - 18) / 2;
-    const accent = hud.accent || [0.30, 0.85, 0.45];
-    addSymbolView(wrap, [x0 + 22, cy, 18, 18], hud.icon || "lock.open.fill", 14, 6, rgbArr(accent, 1));
-    addLabel(wrap, [x0 + 46, cy, w - 62, 18], hud.title || "Unlocked", 12.5, "semibold", rgba(1, 1, 1, 0.94), 0, 1);
+    const cy = y0 + Math.max(0, (h - y0 - 20) / 2);
+    const accent = hud.accent || [0.28, 0.86, 0.48];
+    addSymbol(contentView, [22, cy, 18, 18], hud.icon || "lock.open.fill", 14, 6, rgbArr(accent, 1));
+    addLabel(contentView, [46, cy, w - 62, 18], hud.title || "Unlocked", 12.5, "semibold", rgba(1, 1, 1, 0.95), 0, 1);
   }
 
-  function renderHudWide(wrap, x0, y0, w, h) {
+  function renderHudWide(w, h, y0) {
     const hud = state.hud;
     if (!hud) return;
     const accent = hud.accent || [0.22, 0.84, 0.42];
     const rowY = y0 + Math.max(0, (h - y0 - 34) / 2);
 
-    // Left icon badge
-    const iconBadge = addRoundedView(wrap, [x0 + 16, rowY + 1, 32, 32], rgbArr(accent, 0.20), 16, 0);
-    const sym = addSymbolView(iconBadge, [7, 7, 18, 18], hud.icon || "bolt.fill", 16, 6, rgbArr(accent, 1));
+    const iconBadge = addRounded(contentView, [16, rowY + 1, 32, 32], rgbArr(accent, 0.20), 16, 0);
+    const sym = addSymbol(iconBadge, [7, 7, 18, 18], hud.icon || "bolt.fill", 16, 6, rgbArr(accent, 1));
     if (hud.shake) addBellShake(sym);
 
-    // Middle title / optional subtitle
-    const rightReserve = hud.progress !== undefined ? 96 : 86;
-    const textX = x0 + 58;
-    const textW = Math.max(80, w - 58 - rightReserve);
-    if (hud.subtitle) {
-      addLabel(wrap, [textX, rowY + 1, textW, 17], hud.title, 13.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
-      addLabel(wrap, [textX, rowY + 18, textW, 15], hud.subtitle, 11.5, "regular", rgba(1, 1, 1, 0.58), 0, 1);
-    } else {
-      addLabel(wrap, [textX, rowY + 7, textW, 20], hud.title, 14.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
+    if (hud.kind === "volume") {
+      // Dedicated wide horizontal Apple Volume capsule
+      const pct = coveClamp(Number(hud.progress) || 0, 0, 1);
+      const trackX = 58;
+      const trackW = w - 118;
+      const track = addRounded(contentView, [trackX, rowY + 13, trackW, 8], rgba(1, 1, 1, 0.16), 4, 0);
+      track.setClipsToBounds_(true);
+      addRounded(track, [0, 0, Math.max(6, Math.round(trackW * pct)), 8], rgba(1, 1, 1, 0.96), 4, 0);
+      addLabel(contentView, [w - 52, rowY + 8, 36, 18], Math.round(pct * 100) + "%",
+        12, "mono", rgba(1, 1, 1, 0.85), 2, 1);
+      return;
     }
 
-    // Right status pill / battery progress capsule
+    const rightReserve = hud.progress !== undefined ? 96 : 86;
+    const textW = Math.max(80, w - 58 - rightReserve);
+    if (hud.subtitle) {
+      addLabel(contentView, [58, rowY + 1, textW, 17], hud.title, 13.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
+      addLabel(contentView, [58, rowY + 18, textW, 15], hud.subtitle, 11.5, "regular", rgba(1, 1, 1, 0.58), 0, 1);
+    } else {
+      addLabel(contentView, [58, rowY + 7, textW, 20], hud.title, 14.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
+    }
+
     if (hud.progress !== undefined) {
       const pct = coveClamp(Number(hud.progress) || 0, 0, 1);
-      addLabel(wrap, [x0 + w - 92, rowY + 1, 74, 16], hud.badge || (Math.round(pct * 100) + "%"),
+      addLabel(contentView, [w - 92, rowY + 1, 74, 16], hud.badge || (Math.round(pct * 100) + "%"),
         12.5, "mono", rgbArr(accent, 1), 2, 1);
       const trackW = 64;
-      const track = addRoundedView(wrap, [x0 + w - 18 - trackW, rowY + 21, trackW, 6], rgba(1, 1, 1, 0.16), 3, 0);
+      const track = addRounded(contentView, [w - 18 - trackW, rowY + 21, trackW, 6], rgba(1, 1, 1, 0.16), 3, 0);
       track.setClipsToBounds_(true);
-      const fillW = Math.max(6, Math.round(trackW * pct));
-      addRoundedView(track, [0, 0, fillW, 6], rgbArr(accent, 1), 3, 0);
+      addRounded(track, [0, 0, Math.max(6, Math.round(trackW * pct)), 6], rgbArr(accent, 1), 3, 0);
     } else if (hud.badge) {
       const badgeW = 70;
-      const pill = addRoundedView(wrap, [x0 + w - 16 - badgeW, rowY + 5, badgeW, 24], rgbArr(accent, 0.22), 12, 0);
+      const pill = addRounded(contentView, [w - 16 - badgeW, rowY + 5, badgeW, 24], rgbArr(accent, 0.22), 12, 0);
       addLabel(pill, [4, 0, badgeW - 8, 24], hud.badge, 12, "semibold", rgbArr(accent, 1), 1, 1);
     }
   }
 
-  function renderBanner(wrap, x0, y0, w, h) {
+  function renderBanner(w, h, y0) {
     const b = state.banner;
     if (!b) return;
     const accent = coveAppAccent(b.bundleId);
-    const iconY = y0 + Math.max(4, Math.round((h - y0 - 40) / 2));
+    const iconY = y0 + Math.max(4, Math.round((h - y0 - 42) / 2));
 
-    // App icon
-    const iconBox = addRoundedView(wrap, [x0 + 16, iconY, 40, 40], rgbArr(accent, 0.24), 11, 0.12);
+    const iconBox = addRounded(contentView, [16, iconY, 42, 42], rgbArr(accent, 0.24), 11, 0.14);
     iconBox.setClipsToBounds_(true);
     const appImg = appIconImage(b.bundleId);
     if (appImg) {
-      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, 40, 40]);
+      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, 42, 42]);
       iv.setContentMode_(2);
       iv.setImage_(appImg);
+      iv.setUserInteractionEnabled_(false);
       iconBox.addSubview_(iv);
     } else {
-      addSymbolView(iconBox, [10, 10, 20, 20], "bell.badge.fill", 18, 6, rgbArr(accent, 1));
+      addSymbol(iconBox, [11, 11, 20, 20], "bell.badge.fill", 18, 6, rgbArr(accent, 1));
     }
 
-    const textX = x0 + 66;
-    const textW = Math.max(100, w - 118);
-    addLabel(wrap, [textX, iconY - 1, textW, 18], b.title || b.appName || "Notification", 14, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
-    addLabel(wrap, [x0 + w - 50, iconY, 34, 16], b.timeLabel || "now", 11.5, "regular", rgba(1, 1, 1, 0.45), 2, 1);
-    addLabel(wrap, [textX, iconY + 18, w - 82, 32], b.message || b.appName || "", 12.5, "regular", rgba(1, 1, 1, 0.78), 0, 2);
+    addLabel(contentView, [68, iconY, Math.max(100, w - 122), 18], b.title || b.appName || "Notification",
+      14, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
+    addLabel(contentView, [w - 50, iconY + 1, 34, 16], b.timeLabel || "now",
+      11.5, "regular", rgba(1, 1, 1, 0.45), 2, 1);
+    addLabel(contentView, [68, iconY + 19, w - 84, 32], b.message || b.appName || "",
+      12.5, "regular", rgba(1, 1, 1, 0.78), 0, 2);
   }
 
-  function renderExpandedMedia(wrap, x0, y0, w, h, localCx) {
+  function renderTimerRing(w, h, y0) {
+    const amber = rgba(1, 0.76, 0.22, 1);
+    const topY = y0 + 8;
+    const emblem = addRounded(contentView, [18, topY, 44, 44], rgba(1, 0.76, 0.22, 0.24), 22, 0);
+    const bell = addSymbol(emblem, [11, 11, 22, 22], "alarm.fill", 20, 6, amber);
+    addBellShake(bell);
+
+    addLabel(contentView, [72, topY + 2, 136, 20], "Timer Done", 16, "bold", amber, 0, 1);
+    addLabel(contentView, [72, topY + 23, 136, 16], "0:00", 13, "mono", rgba(1, 1, 1, 0.65), 0, 1);
+
+    addPillBtn(contentView, [w - 152, topY + 6, 62, 32], BTN_TIMER_PLUS1, "+1m", null,
+      rgba(1, 1, 1, 0.14), rgba(1, 1, 1, 0.94), 16, 12.5);
+    addPillBtn(contentView, [w - 82, topY + 6, 64, 32], BTN_TIMER_STOP_ALARM, "Stop", null,
+      amber, rgba(0.08, 0.05, 0.01, 1), 16, 13);
+    addGrabber(contentView, w, h);
+  }
+
+  function renderExpandedMedia(w, h, y0) {
+    addHubTabs(contentView, w, y0 + 4, "expanded-media");
     const m = state.media;
-    const accent = coveAppAccent(m.bundleId);
-    const topY = y0 + 6;
+    const accent = coveResolveAccent(prefVal("accent", "Auto"), m.bundleId);
+    const topY = y0 + 42;
 
-    // Album artwork & metadata (tappable across row to open playing app)
-    addArtworkView(wrap, [x0 + 20, topY, 56, 56], 14, accent);
-    const metaW = Math.max(100, w - 150);
-    addLabel(wrap, [x0 + 88, topY + 7, metaW, 21], m.title || "Now Playing", 16, "semibold", rgba(1, 1, 1, 0.97), 0, 1);
-    addLabel(wrap, [x0 + 88, topY + 30, metaW, 18], m.artist || "Music", 13.5, "regular", rgba(1, 1, 1, 0.60), 0, 1);
-    const artTap = cls("UIButton").alloc().initWithFrame_([x0 + 20, topY, w - 88, 56]);
-    artTap.setBackgroundColor_(cls("UIColor").clearColor());
-    wireButton(artTap, BTN_OPEN_MEDIA);
-    wrap.addSubview_(artTap);
+    if (!m.hasTrack && !state.mediaActive) {
+      // Clean idle Now Playing empty state with 1-tap Apple Music launcher
+      const card = addRounded(contentView, [18, topY + 4, w - 36, 98], rgba(1, 1, 1, 0.06), 20, 0.08);
+      addSymbol(card, [card.bounds()[2] / 2 - 14, 16, 28, 28], "music.note.list", 24, 5, rgbArr(accent, 0.9));
+      addLabel(card, [14, 50, card.bounds()[2] - 28, 18], "Nothing Playing", 14.5, "semibold", rgba(1, 1, 1, 0.9), 1, 1);
+      addLabel(card, [14, 69, card.bounds()[2] - 28, 16], "Start music or open Apple Music below", 12, "regular", rgba(1, 1, 1, 0.5), 1, 1);
+      addPillBtn(contentView, [w / 2 - 74, topY + 114, 148, 34], BTN_OPEN_MEDIA, "Open Music", "play.fill",
+        rgbArr(accent, 0.24), rgbArr(accent, 1), 17, 13);
+      addGrabber(contentView, w, h);
+      return;
+    }
 
-    // Right live waveform
-    addWaveform(wrap, x0 + w - 50, topY + 17, 30, 20, accent, m.playing);
+    // Album artwork + metadata (tap row to open playing app)
+    addArtwork(contentView, [18, topY, 54, 54], 14, accent);
+    const metaW = Math.max(100, w - 144);
+    addLabel(contentView, [84, topY + 6, metaW, 20], m.title || "Now Playing", 15.5, "semibold", rgba(1, 1, 1, 0.97), 0, 1);
+    addLabel(contentView, [84, topY + 28, metaW, 18], m.artist || "Music", 13, "regular", rgba(1, 1, 1, 0.60), 0, 1);
+    const openRow = cls("UIButton").alloc().initWithFrame_([18, topY, w - 84, 54]);
+    openRow.setBackgroundColor_(cls("UIColor").clearColor());
+    wireButton(openRow, BTN_OPEN_MEDIA);
+    contentView.addSubview_(openRow);
+
+    addWaveform(contentView, w - 48, topY + 17, 30, 20, accent, m.playing);
 
     // Progress bar row
-    const progY = topY + 68;
+    const progY = topY + 66;
     const live = livePlaybackProgress();
-    liveElapsedLabel = addLabel(wrap, [x0 + 20, progY, 40, 14], coveFormatDuration(live.elapsed),
+    liveElapsedLabel = addLabel(contentView, [18, progY, 40, 14], coveFormatDuration(live.elapsed),
       11, "mono", rgba(1, 1, 1, 0.50), 0, 1);
-    const trackX = x0 + 64;
-    liveProgressTrackW = Math.max(80, w - 128);
-    const track = addRoundedView(wrap, [trackX, progY + 5, liveProgressTrackW, 4], rgba(1, 1, 1, 0.16), 2, 0);
+    liveProgressTrackW = Math.max(80, w - 124);
+    const track = addRounded(contentView, [62, progY + 5, liveProgressTrackW, 4], rgba(1, 1, 1, 0.16), 2, 0);
     track.setClipsToBounds_(true);
-    const fillW = Math.max(4, Math.round(liveProgressTrackW * live.ratio));
-    liveProgressFill = addRoundedView(track, [0, 0, fillW, 4], rgba(1, 1, 1, 0.92), 2, 0);
-    liveRemainLabel = addLabel(wrap, [x0 + w - 60, progY, 40, 14],
+    liveProgressFill = addRounded(track, [0, 0, Math.max(4, Math.round(liveProgressTrackW * live.ratio)), 4], rgba(1, 1, 1, 0.94), 2, 0);
+    liveRemainLabel = addLabel(contentView, [w - 58, progY, 40, 14],
       live.duration > 0 ? ("-" + coveFormatDuration(Math.max(0, live.duration - live.elapsed))) : "--:--",
       11, "mono", rgba(1, 1, 1, 0.50), 2, 1);
 
-    // Transport controls row
+    // Transport + Volume row
     const ctrlY = progY + 24;
-    // Left utility: jump to Flashlight if ON, otherwise subtle audio route indicator
-    if (state.flashlightLevel > 0) {
-      addPillButton(wrap, [x0 + 20, ctrlY + 6, 40, 40], BTN_TO_FLASH, null, "flashlight.on.fill",
-        rgba(1, 0.78, 0.25, 0.22), rgba(1, 0.78, 0.25, 1), 20);
-    } else {
-      const routeIcon = coveAudioRouteIcon(state.audioRouteKey, state.audioRouteKey);
-      const badge = addRoundedView(wrap, [x0 + 20, ctrlY + 6, 40, 40], rgba(1, 1, 1, 0.08), 20, 0);
-      addSymbolView(badge, [10, 10, 20, 20], routeIcon, 16, 5, rgba(1, 1, 1, 0.65));
-    }
+    const cx = w / 2;
+    addPillBtn(contentView, [18, ctrlY + 6, 38, 38], BTN_VOL_DOWN, null, "speaker.wave.1.fill",
+      rgba(1, 1, 1, 0.09), rgba(1, 1, 1, 0.80), 19);
+    addPillBtn(contentView, [cx - 78, ctrlY + 4, 44, 42], BTN_PREV, null, "backward.fill",
+      rgba(1, 1, 1, 0.06), rgba(1, 1, 1, 0.94), 21);
+    addPillBtn(contentView, [cx - 26, ctrlY, 52, 50], BTN_PLAY, null, m.playing ? "pause.fill" : "play.fill",
+      rgba(1, 1, 1, 0.15), rgba(1, 1, 1, 1), 25);
+    addPillBtn(contentView, [cx + 34, ctrlY + 4, 44, 42], BTN_NEXT, null, "forward.fill",
+      rgba(1, 1, 1, 0.06), rgba(1, 1, 1, 0.94), 21);
+    addPillBtn(contentView, [w - 56, ctrlY + 6, 38, 38], BTN_VOL_UP, null, "speaker.wave.3.fill",
+      rgba(1, 1, 1, 0.09), rgba(1, 1, 1, 0.80), 19);
 
-    // Center transport buttons
-    addPillButton(wrap, [localCx - 84, ctrlY + 4, 46, 44], BTN_PREV, null, "backward.fill",
-      rgba(1, 1, 1, 0.06), rgba(1, 1, 1, 0.94), 22);
-    addPillButton(wrap, [localCx - 27, ctrlY, 54, 52], BTN_PLAY, null, m.playing ? "pause.fill" : "play.fill",
-      rgba(1, 1, 1, 0.14), rgba(1, 1, 1, 1), 26);
-    addPillButton(wrap, [localCx + 38, ctrlY + 4, 46, 44], BTN_NEXT, null, "forward.fill",
-      rgba(1, 1, 1, 0.06), rgba(1, 1, 1, 0.94), 22);
-
-    // Right open app button
-    addPillButton(wrap, [x0 + w - 60, ctrlY + 6, 40, 40], BTN_OPEN_MEDIA, null, "arrow.up.forward",
-      rgba(1, 1, 1, 0.10), rgba(1, 1, 1, 0.85), 20);
-
-    addGrabber(wrap, localCx, h);
+    addGrabber(contentView, w, h);
   }
 
-  function renderExpandedFlashlight(wrap, x0, y0, w, h, localCx) {
-    const topY = y0 + 8;
-    const lvl = state.flashlightLevel;
+  function renderExpandedTimer(w, h, y0) {
+    addHubTabs(contentView, w, y0 + 4, "expanded-timer");
     const amber = rgba(1, 0.76, 0.22, 1);
+    const topY = y0 + 42;
+    const active = state.timer.running || state.timer.paused;
 
-    const emblem = addRoundedView(wrap, [x0 + 20, topY, 38, 38], rgba(1, 0.76, 0.22, 0.20), 19, 0);
-    addSymbolView(emblem, [9, 9, 20, 20], "flashlight.on.fill", 18, 6, amber);
+    if (active) {
+      const rem = liveTimerRemaining();
+      const ratio = state.timer.totalSec > 0 ? coveClamp(rem / state.timer.totalSec, 0, 1) : 0;
 
-    addLabel(wrap, [x0 + 68, topY + 1, 140, 19], "Flashlight", 15.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
-    addLabel(wrap, [x0 + 68, topY + 21, 140, 16], lvl > 0 ? ((lvl * 25) + "% Brightness") : "Off",
-      12.5, "regular", rgba(1, 1, 1, 0.58), 0, 1);
+      addLabel(contentView, [20, topY + 2, 100, 16], state.timer.paused ? "PAUSED" : "TIMER",
+        11, "semibold", rgba(1, 0.76, 0.22, 0.78), 0, 1);
+      liveTimerLabel = addLabel(contentView, [20, topY + 18, w - 40, 44], coveFormatDuration(rem),
+        38, "mono-bold", amber, 0, 1);
 
-    addPillButton(wrap, [x0 + w - 102, topY + 4, 82, 30], BTN_FLASH_OFF, "Turn Off", null,
-      rgba(1, 0.27, 0.23, 0.24), rgba(1, 0.42, 0.38, 1), 15);
+      liveTimerTrackW = w - 40;
+      const track = addRounded(contentView, [20, topY + 70, liveTimerTrackW, 6], rgba(1, 0.76, 0.22, 0.18), 3, 0);
+      track.setClipsToBounds_(true);
+      liveTimerFill = addRounded(track, [0, 0, Math.max(6, Math.round(liveTimerTrackW * ratio)), 6], amber, 3, 0);
 
-    // 4 stepped tactile brightness pills
-    const barY = topY + 52;
-    const gap = 8;
-    const segW = Math.floor((w - 40 - gap * 3) / 4);
-    const labels = ["25%", "50%", "75%", "100%"];
-    for (let i = 1; i <= 4; i++) {
-      const lit = i <= lvl;
-      addPillButton(
-        wrap,
-        [x0 + 20 + (i - 1) * (segW + gap), barY, segW, 38],
-        BTN_FLASH_LVL_BASE + i,
-        labels[i - 1],
-        null,
-        lit ? rgba(1, 0.76, 0.22, 0.92) : rgba(1, 1, 1, 0.10),
-        lit ? rgba(0.08, 0.06, 0.02, 1) : rgba(1, 1, 1, 0.72),
-        14
-      );
+      const btnY = topY + 90;
+      const gap = 10;
+      const btnW = Math.floor((w - 40 - gap * 2) / 3);
+      addPillBtn(contentView, [20, btnY, btnW, 38], BTN_TIMER_TOGGLE,
+        state.timer.paused ? "Resume" : "Pause",
+        state.timer.paused ? "play.fill" : "pause.fill",
+        rgba(1, 0.76, 0.22, 0.24), amber, 19, 13);
+      addPillBtn(contentView, [20 + btnW + gap, btnY, btnW, 38], BTN_TIMER_PLUS1, "+1 min", null,
+        rgba(1, 1, 1, 0.12), rgba(1, 1, 1, 0.94), 19, 13);
+      addPillBtn(contentView, [20 + (btnW + gap) * 2, btnY, btnW, 38], BTN_TIMER_CANCEL, "Cancel", "xmark",
+        rgba(1, 0.27, 0.23, 0.22), rgba(1, 0.45, 0.40, 1), 19, 13);
+      addGrabber(contentView, w, h);
+      return;
     }
 
-    if (state.mediaActive) {
-      addPillButton(wrap, [x0 + w - 140, topY + 4, 32, 30], BTN_TO_MEDIA, null, "music.note",
-        rgba(1, 1, 1, 0.10), rgba(1, 1, 1, 0.85), 15);
+    // Quick-start timer preset grid (2 rows × 3 pills)
+    addLabel(contentView, [20, topY + 2, w - 40, 17], "Quick Timer", 13.5, "semibold", rgba(1, 1, 1, 0.85), 0, 1);
+    const gap = 9;
+    const colW = Math.floor((w - 40 - gap * 2) / 3);
+    const rowH = 44;
+    for (let i = 0; i < TIMER_PRESETS_MIN.length; i++) {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const bx = 20 + col * (colW + gap);
+      const by = topY + 28 + row * (rowH + gap);
+      addPillBtn(contentView, [bx, by, colW, rowH], BTN_TIMER_PRESET_BASE + i,
+        TIMER_PRESETS_MIN[i] + " min", null,
+        rgba(1, 0.76, 0.22, 0.16), amber, 16, 14);
     }
-    addGrabber(wrap, localCx, h);
+    addGrabber(contentView, w, h);
   }
 
-  function renderExpandedNotification(wrap, x0, y0, w, h, localCx) {
-    const b = state.banner;
-    if (!b) return;
-    const accent = coveAppAccent(b.bundleId);
-    const topY = y0 + 6;
+  function renderExpandedControls(w, h, y0) {
+    addHubTabs(contentView, w, y0 + 4, "expanded-controls");
+    const topY = y0 + 40;
 
-    const iconBox = addRoundedView(wrap, [x0 + 18, topY, 38, 38], rgbArr(accent, 0.24), 10, 0.12);
-    iconBox.setClipsToBounds_(true);
-    const appImg = appIconImage(b.bundleId);
-    if (appImg) {
-      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, 38, 38]);
-      iv.setContentMode_(2);
-      iv.setImage_(appImg);
-      iconBox.addSubview_(iv);
-    } else {
-      addSymbolView(iconBox, [9, 9, 20, 20], "bell.badge.fill", 18, 6, rgbArr(accent, 1));
-    }
-
-    addLabel(wrap, [x0 + 66, topY + 1, w - 122, 18], b.title || b.appName || "Notification",
-      15, "semibold", rgba(1, 1, 1, 0.97), 0, 1);
-    addLabel(wrap, [x0 + 66, topY + 20, w - 122, 15], b.appName || "",
-      12, "regular", rgba(1, 1, 1, 0.52), 0, 1);
-    addLabel(wrap, [x0 + w - 52, topY + 2, 34, 15], b.timeLabel || "now",
-      11.5, "regular", rgba(1, 1, 1, 0.45), 2, 1);
-
-    addLabel(wrap, [x0 + 18, topY + 46, w - 36, 46], b.message || "",
-      13.5, "regular", rgba(1, 1, 1, 0.86), 0, 3);
-
-    const btnY = h - 46;
-    const halfW = Math.floor((w - 46) / 2);
-    addPillButton(wrap, [x0 + 18, btnY, halfW, 32], BTN_NOTIF_OPEN, "Open", "arrow.up.forward",
-      rgba(1, 1, 1, 0.16), rgba(1, 1, 1, 0.98), 16);
-    addPillButton(wrap, [x0 + 28 + halfW, btnY, halfW, 32], BTN_NOTIF_DISMISS, "Dismiss", "xmark",
-      rgba(1, 1, 1, 0.08), rgba(1, 1, 1, 0.78), 16);
-
-    addGrabber(wrap, localCx, h);
-  }
-
-  function renderExpandedShelf(wrap, x0, y0, w, h, localCx) {
-    const topY = y0 + 6;
-
-    // Top live telemetry strip: Battery left, Live network speed right
+    // Status row: Battery left, Audio route right
     const pct = state.batteryPct >= 0 ? state.batteryPct : 100;
     const charging = state.batteryState === 2 || state.batteryState === 3;
-    const batColor = charging ? rgba(0.20, 0.84, 0.42, 1)
+    const batColor = charging ? rgba(0.20, 0.85, 0.42, 1)
       : state.lowPower ? rgba(1, 0.80, 0.18, 1)
-      : pct <= 20 ? rgba(1, 0.30, 0.25, 1)
-      : rgba(1, 1, 1, 0.88);
-    const batSym = charging ? "bolt.fill" : pct > 75 ? "battery.100" : pct > 40 ? "battery.50" : "battery.25";
-    addSymbolView(wrap, [x0 + 20, topY + 2, 18, 16], batSym, 13, 6, batColor);
-    liveBatteryLabel = addLabel(wrap, [x0 + 42, topY + 1, 76, 18], pct + "%", 12.5, "mono", batColor, 0, 1);
+      : pct <= 20 ? rgba(1, 0.30, 0.25, 1) : rgba(1, 1, 1, 0.85);
+    addSymbol(contentView, [20, topY + 2, 16, 16], charging ? "bolt.fill" : "battery.75", 13, 6, batColor);
+    addLabel(contentView, [40, topY + 1, 120, 18], pct + "%" + (charging ? " · Charging" : ""), 12, "mono", batColor, 0, 1);
+    addLabel(contentView, [164, topY + 1, w - 184, 18], state.audioRouteName || "iPhone",
+      12, "regular", rgba(1, 1, 1, 0.56), 2, 1);
 
-    const speedTxt = "↑ " + coveFormatSpeed(state.netUp) + "  ↓ " + coveFormatSpeed(state.netDown);
-    liveSpeedLabel = addLabel(wrap, [x0 + 118, topY + 1, w - 138, 18], speedTxt,
-      11.5, "mono", rgba(1, 1, 1, 0.56), 2, 1);
+    // Real Brightness stepped bar (25%, 50%, 75%, 100%)
+    const brY = topY + 28;
+    addSymbol(contentView, [20, brY + 9, 18, 18], "sun.max.fill", 15, 6, rgba(1, 1, 1, 0.86));
+    const stops = [0.25, 0.50, 0.75, 1.0];
+    const brGap = 7;
+    const brX0 = 46;
+    const brW = Math.floor((w - brX0 - 20 - brGap * 3) / 4);
+    const activeStop = Math.max(0, Math.min(3, Math.round(state.brightness * 4) - 1));
+    for (let i = 0; i < 4; i++) {
+      const lit = i <= activeStop && state.brightness > 0.05;
+      addPillBtn(contentView, [brX0 + i * (brW + brGap), brY, brW, 34], BTN_BRIGHT_BASE + (i + 1),
+        Math.round(stops[i] * 100) + "%", null,
+        lit ? rgba(1, 1, 1, 0.92) : rgba(1, 1, 1, 0.10),
+        lit ? rgba(0.05, 0.06, 0.08, 1) : rgba(1, 1, 1, 0.70),
+        12, 11.5);
+    }
 
-    // 4 quick action tiles
-    const tileY = topY + 28;
+    // 4 Everyday Action Tiles
+    const tileY = brY + 46;
     const gap = 9;
     const tileW = Math.floor((w - 40 - gap * 3) / 4);
-    const tileH = 62;
+    const tileH = 64;
     const tiles = [
       {
-        tag: BTN_SHELF_TORCH,
-        label: "Torch",
+        tag: state.flashlightLevel > 0 ? BTN_CTRL_TORCH_DIM : BTN_CTRL_TORCH,
+        label: state.flashlightLevel > 0 ? ("Torch " + (state.flashlightLevel * 25) + "%") : "Torch",
         icon: state.flashlightLevel > 0 ? "flashlight.on.fill" : "flashlight.off.fill",
         active: state.flashlightLevel > 0,
         activeBg: rgba(1, 0.76, 0.22, 0.24),
         activeFg: rgba(1, 0.80, 0.28, 1)
       },
       {
-        tag: BTN_SHELF_SILENT,
+        tag: BTN_CTRL_SILENT,
         label: state.ringerMuted ? "Silent" : "Ring",
         icon: state.ringerMuted ? "bell.slash.fill" : "bell.fill",
         active: state.ringerMuted,
         activeBg: rgba(1, 0.27, 0.23, 0.24),
-        activeFg: rgba(1, 0.42, 0.38, 1)
+        activeFg: rgba(1, 0.45, 0.40, 1)
       },
-      {
-        tag: BTN_SHELF_SHOT,
-        label: "Shot",
-        icon: "camera.viewfinder",
-        active: false
-      },
-      {
-        tag: BTN_SHELF_LOCK,
-        label: "Lock",
-        icon: "lock.fill",
-        active: false
-      }
+      { tag: BTN_CTRL_SHOT, label: "Shot", icon: "camera.viewfinder", active: false },
+      { tag: BTN_CTRL_LOCK, label: "Lock", icon: "lock.fill", active: false }
     ];
 
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
-      const tx = x0 + 20 + i * (tileW + gap);
+      const tx = 20 + i * (tileW + gap);
       const bg = t.active ? t.activeBg : rgba(1, 1, 1, 0.09);
-      const fg = t.active ? t.activeFg : rgba(1, 1, 1, 0.90);
+      const fg = t.active ? t.activeFg : rgba(1, 1, 1, 0.92);
       const tile = cls("UIButton").alloc().initWithFrame_([tx, tileY, tileW, tileH]);
       tile.setBackgroundColor_(bg);
       const L = tile.layer();
       L.setCornerRadius_(17);
       try { if (supports(L, "setCornerCurve:")) L.setCornerCurve_("continuous"); } catch (e) {}
       wireButton(tile, t.tag);
-      wrap.addSubview_(tile);
+      contentView.addSubview_(tile);
 
-      const sym = addSymbolView(tile, [Math.round((tileW - 22) / 2), 12, 22, 22], t.icon, 19, 5, fg);
-      sym.setUserInteractionEnabled_(false);
-      const cap = addLabel(tile, [2, 39, tileW - 4, 15], t.label, 11, "medium", fg, 1, 1);
-      cap.setUserInteractionEnabled_(false);
+      addSymbol(tile, [Math.round((tileW - 22) / 2), 12, 22, 22], t.icon, 19, 5, fg);
+      addLabel(tile, [2, 40, tileW - 4, 15], t.label, 10.5, "medium", fg, 1, 1);
     }
-
-    // Optional resume music footer if a paused track exists
-    const footY = tileY + tileH + 10;
-    if (state.media.hasTrack && state.media.title) {
-      addPillButton(
-        wrap,
-        [x0 + 20, footY, w - 40, 26],
-        BTN_SHELF_RESUME,
-        "Resume · " + state.media.title,
-        "play.fill",
-        rgba(1, 1, 1, 0.09),
-        rgba(1, 1, 1, 0.88),
-        13
-      );
-    } else {
-      addLabel(wrap, [x0 + 20, footY + 4, w - 40, 15], "Cove · Swipe up to close",
-        11, "regular", rgba(1, 1, 1, 0.36), 1, 1);
-    }
-
-    addGrabber(wrap, localCx, h);
+    addGrabber(contentView, w, h);
   }
 
-  // ---------------- state reconciliation & transient triggers ----------------
+  function renderExpandedCustomize(w, h, y0) {
+    addHubTabs(contentView, w, y0 + 4, "expanded-customize");
+    const topY = y0 + 40;
+    const accent = coveResolveAccent(prefVal("accent", "Auto"), state.media.bundleId);
+
+    // Row 1: Idle look + Spring feel
+    const restVal = String(prefVal("restingStyle", "Handle"));
+    addLabel(contentView, [20, topY + 5, 92, 18], "Idle Notch", 12, "semibold", rgba(1, 1, 1, 0.72), 0, 1);
+    addPillBtn(contentView, [w - 134, topY, 114, 28], BTN_CUST_RESTING,
+      restVal === "Handle" ? "Handle · On" : "Hidden", null,
+      restVal === "Handle" ? rgbArr(accent, 0.24) : rgba(1, 1, 1, 0.10),
+      restVal === "Handle" ? rgbArr(accent, 1) : rgba(1, 1, 1, 0.85), 14, 12);
+
+    // Row 2: Accent color swatches
+    const accY = topY + 38;
+    addLabel(contentView, [20, accY + 5, 62, 18], "Accent", 12, "semibold", rgba(1, 1, 1, 0.72), 0, 1);
+    const curAccent = String(prefVal("accent", "Auto"));
+    const swGap = 6;
+    const swX0 = 86;
+    const swW = Math.floor((w - swX0 - 20 - swGap * 5) / 6);
+    for (let i = 0; i < ACCENT_NAMES.length; i++) {
+      const name = ACCENT_NAMES[i];
+      const active = curAccent === name;
+      const col = COVE_ACCENTS[name] || [0.45, 0.78, 1.0];
+      addPillBtn(contentView, [swX0 + i * (swW + swGap), accY, swW, 28], BTN_CUST_ACCENT_BASE + i,
+        name === "Auto" ? "A" : "", null,
+        rgbArr(col, active ? 0.95 : 0.30),
+        active ? rgba(0.05, 0.06, 0.08, 1) : rgba(1, 1, 1, 0.92), 14, 11.5);
+    }
+
+    // Row 3: Spring feel (Bouncy / Fluid / Snappy)
+    const feelY = accY + 38;
+    addLabel(contentView, [20, feelY + 5, 62, 18], "Spring", 12, "semibold", rgba(1, 1, 1, 0.72), 0, 1);
+    const curFeel = String(prefVal("feel", "Bouncy"));
+    const fGap = 7;
+    const fW = Math.floor((w - 86 - 20 - fGap * 2) / 3);
+    for (let i = 0; i < FEEL_NAMES.length; i++) {
+      const f = FEEL_NAMES[i];
+      const active = curFeel === f;
+      addPillBtn(contentView, [86 + i * (fW + fGap), feelY, fW, 28], BTN_CUST_FEEL_BASE + i, f, null,
+        active ? rgbArr(accent, 0.24) : rgba(1, 1, 1, 0.09),
+        active ? rgbArr(accent, 1) : rgba(1, 1, 1, 0.78), 14, 11.5);
+    }
+
+    // Row 4: Live Notch Width & Drop fine-tuning
+    const fitY = feelY + 40;
+    const wAdj = numPref("widthAdjust", 0, -20, 20);
+    const dAdj = numPref("dropAdjust", 0, -6, 10);
+    addLabel(contentView, [20, fitY + 5, 76, 18], "W " + (wAdj >= 0 ? "+" : "") + wAdj, 11.5, "mono", rgba(1, 1, 1, 0.74), 0, 1);
+    addPillBtn(contentView, [78, fitY, 32, 28], BTN_CUST_W_DEC, "−", null, rgba(1, 1, 1, 0.11), rgba(1, 1, 1, 0.94), 14, 15);
+    addPillBtn(contentView, [114, fitY, 32, 28], BTN_CUST_W_INC, "+", null, rgba(1, 1, 1, 0.11), rgba(1, 1, 1, 0.94), 14, 15);
+
+    addLabel(contentView, [158, fitY + 5, 58, 18], "D " + (dAdj >= 0 ? "+" : "") + dAdj, 11.5, "mono", rgba(1, 1, 1, 0.74), 0, 1);
+    addPillBtn(contentView, [214, fitY, 32, 28], BTN_CUST_D_DEC, "−", null, rgba(1, 1, 1, 0.11), rgba(1, 1, 1, 0.94), 14, 15);
+    addPillBtn(contentView, [250, fitY, 32, 28], BTN_CUST_D_INC, "+", null, rgba(1, 1, 1, 0.11), rgba(1, 1, 1, 0.94), 14, 15);
+
+    addPillBtn(contentView, [w - 72, fitY, 52, 28], BTN_CUST_RESET, "Reset", null, rgba(1, 1, 1, 0.08), rgba(1, 1, 1, 0.7), 14, 11);
+
+    addGrabber(contentView, w, h);
+  }
+
+  function renderExpandedFlashlight(w, h, y0) {
+    const topY = y0 + 10;
+    const lvl = state.flashlightLevel;
+    const amber = rgba(1, 0.76, 0.22, 1);
+
+    const emblem = addRounded(contentView, [20, topY, 38, 38], rgba(1, 0.76, 0.22, 0.22), 19, 0);
+    addSymbol(emblem, [9, 9, 20, 20], "flashlight.on.fill", 18, 6, amber);
+
+    addLabel(contentView, [68, topY + 1, 140, 19], "Flashlight", 15.5, "semibold", rgba(1, 1, 1, 0.96), 0, 1);
+    addLabel(contentView, [68, topY + 21, 140, 16], lvl > 0 ? ((lvl * 25) + "% Brightness") : "Off",
+      12.5, "regular", rgba(1, 1, 1, 0.58), 0, 1);
+
+    addPillBtn(contentView, [w - 102, topY + 4, 82, 30], BTN_FLASH_OFF, "Turn Off", null,
+      rgba(1, 0.27, 0.23, 0.24), rgba(1, 0.45, 0.40, 1), 15, 12.5);
+
+    const barY = topY + 54;
+    const gap = 8;
+    const segW = Math.floor((w - 40 - gap * 3) / 4);
+    for (let i = 1; i <= 4; i++) {
+      const lit = i <= lvl;
+      addPillBtn(contentView, [20 + (i - 1) * (segW + gap), barY, segW, 40], BTN_FLASH_LVL_BASE + i,
+        (i * 25) + "%", null,
+        lit ? rgba(1, 0.76, 0.22, 0.94) : rgba(1, 1, 1, 0.10),
+        lit ? rgba(0.08, 0.06, 0.02, 1) : rgba(1, 1, 1, 0.72), 14, 13);
+    }
+
+    addPillBtn(contentView, [20, barY + 50, w - 40, 26], TAB_CONTROLS, "Back to Cove Controls", null,
+      rgba(1, 1, 1, 0.07), rgba(1, 1, 1, 0.65), 13, 11.5);
+    addGrabber(contentView, w, h);
+  }
+
+  function renderExpandedNotification(w, h, y0) {
+    const b = state.banner;
+    if (!b) return;
+    const accent = coveAppAccent(b.bundleId);
+    const topY = y0 + 8;
+
+    const iconBox = addRounded(contentView, [18, topY, 38, 38], rgbArr(accent, 0.24), 10, 0.14);
+    iconBox.setClipsToBounds_(true);
+    const appImg = appIconImage(b.bundleId);
+    if (appImg) {
+      const iv = cls("UIImageView").alloc().initWithFrame_([0, 0, 38, 38]);
+      iv.setContentMode_(2);
+      iv.setImage_(appImg);
+      iv.setUserInteractionEnabled_(false);
+      iconBox.addSubview_(iv);
+    } else {
+      addSymbol(iconBox, [9, 9, 20, 20], "bell.badge.fill", 18, 6, rgbArr(accent, 1));
+    }
+
+    addLabel(contentView, [66, topY + 1, w - 122, 18], b.title || b.appName || "Notification",
+      15, "semibold", rgba(1, 1, 1, 0.97), 0, 1);
+    addLabel(contentView, [66, topY + 20, w - 122, 15], b.appName || "",
+      12, "regular", rgba(1, 1, 1, 0.52), 0, 1);
+    addLabel(contentView, [w - 52, topY + 2, 34, 15], b.timeLabel || "now",
+      11.5, "regular", rgba(1, 1, 1, 0.45), 2, 1);
+
+    addLabel(contentView, [18, topY + 48, w - 36, 48], b.message || "",
+      13.5, "regular", rgba(1, 1, 1, 0.88), 0, 3);
+
+    const btnY = h - 48;
+    const halfW = Math.floor((w - 46) / 2);
+    addPillBtn(contentView, [18, btnY, halfW, 34], BTN_NOTIF_OPEN, "Open", "arrow.up.forward",
+      rgba(1, 1, 1, 0.16), rgba(1, 1, 1, 0.98), 17, 13);
+    addPillBtn(contentView, [28 + halfW, btnY, halfW, 34], BTN_NOTIF_DISMISS, "Dismiss", "xmark",
+      rgba(1, 1, 1, 0.08), rgba(1, 1, 1, 0.78), 17, 13);
+    addGrabber(contentView, w, h);
+  }
+
+  // ---------------- state reconciliation & transients ----------------
   function refreshView(forceRebuild) {
     if (!on) return;
-    const next = covePriorityMode(state);
-    morphTo(next, !!forceRebuild);
+    morphTo(covePriorityMode(state), !!forceRebuild);
   }
 
   function showHud(cfg, durationSec) {
     if (!on) return;
     if (!boolPref("systemHuds", true) && !cfg.isPreview) return;
-    // Do not yank an interactive expanded card out from under the user's finger.
     if (state.expandedMode && !cfg.isPreview) return;
     const token = ++hudToken;
     state.hud = cfg;
@@ -1710,7 +2106,9 @@ function installCove() {
     if (!on) return;
     const token = ++bannerToken;
     state.banner = payload;
-    if (state.expandedMode === "expanded-shelf") state.expandedMode = null;
+    if (state.expandedMode && state.expandedMode !== "expanded-notification") {
+      state.expandedMode = null;
+    }
     debugLog("Banner", payload.bundleId, payload.title);
     refreshView(true);
     const secs = durationSec || numPref("bannerSeconds", 4.5, 2, 8);
@@ -1723,6 +2121,10 @@ function installCove() {
   }
 
   function collapseExpanded() {
+    if (state.timer.ringing) {
+      stopTimerAlarm();
+      return;
+    }
     if (!state.expandedMode) return;
     haptic(0);
     if (state.expandedMode === "expanded-notification") state.banner = null;
@@ -1730,20 +2132,130 @@ function installCove() {
     refreshView(false);
   }
 
-  // ---------------- gesture & button handlers ----------------
-  function handleCoveTap() {
-    if (state.mode === "idle") {
-      if (!boolPref("idleShelf", true)) return;
-      haptic(0);
-      sampleTraffic();
-      state.expandedMode = "expanded-shelf";
+  // ---------------- built-in live timer engine ----------------
+  function liveTimerRemaining() {
+    const t = state.timer;
+    if (t.running) return Math.max(0, (t.endAt - Date.now()) / 1000);
+    if (t.paused) return Math.max(0, t.remainingSec);
+    return 0;
+  }
+
+  function startTimerSeconds(seconds) {
+    const sec = Math.max(10, Math.round(seconds));
+    state.timer.totalSec = sec;
+    state.timer.remainingSec = sec;
+    state.timer.endAt = Date.now() + sec * 1000;
+    state.timer.running = true;
+    state.timer.paused = false;
+    state.timer.ringing = false;
+    haptic(1);
+    refreshView(true);
+  }
+
+  function toggleTimerPause() {
+    const t = state.timer;
+    if (t.running) {
+      t.remainingSec = liveTimerRemaining();
+      t.running = false;
+      t.paused = true;
+    } else if (t.paused) {
+      t.endAt = Date.now() + t.remainingSec * 1000;
+      t.running = true;
+      t.paused = false;
+    }
+    haptic(0);
+    refreshView(true);
+  }
+
+  function addTimerMinute() {
+    const t = state.timer;
+    if (t.ringing) {
+      startTimerSeconds(60);
+      state.expandedMode = null;
       refreshView(true);
+      return;
+    }
+    if (t.running) {
+      t.endAt += 60000;
+      t.totalSec += 60;
+    } else if (t.paused) {
+      t.remainingSec += 60;
+      t.totalSec += 60;
+    }
+    haptic(0);
+    refreshView(true);
+  }
+
+  function cancelTimer() {
+    state.timer.running = false;
+    state.timer.paused = false;
+    state.timer.ringing = false;
+    state.timer.totalSec = 0;
+    state.timer.remainingSec = 0;
+    state.timer.endAt = 0;
+    haptic(0);
+    refreshView(true);
+  }
+
+  function stopTimerAlarm() {
+    state.timer.ringing = false;
+    state.timer.running = false;
+    state.timer.paused = false;
+    state.timer.totalSec = 0;
+    state.timer.remainingSec = 0;
+    if (state.expandedMode === "expanded-timer") state.expandedMode = null;
+    haptic(0);
+    refreshView(false);
+  }
+
+  function tickTimer() {
+    const t = state.timer;
+    if (t.ringing) {
+      alarmBeepTick++;
+      if (alarmBeepTick % 2 === 1) notifyHaptic(1);
+      return;
+    }
+    if (!t.running) return;
+    const rem = liveTimerRemaining();
+    if (rem <= 0) {
+      t.running = false;
+      t.paused = false;
+      t.remainingSec = 0;
+      t.ringing = true;
+      alarmBeepTick = 0;
+      notifyHaptic(0);
+      refreshView(true);
+      return;
+    }
+    if (liveTimerLabel) {
+      safely("timer lbl", () => liveTimerLabel.setText_(coveFormatDuration(rem)));
+    }
+    if (liveTimerFill && liveTimerTrackW > 0 && t.totalSec > 0) {
+      const ratio = coveClamp(rem / t.totalSec, 0, 1);
+      const hBar = state.mode === "compact" ? 2.5 : 6;
+      safely("timer fill", () => liveTimerFill.setFrame_([0, 0, Math.max(4, Math.round(liveTimerTrackW * ratio)), hBar]));
+    }
+  }
+
+  // ---------------- gestures & button handlers ----------------
+  function openHubDefault() {
+    readBrightness();
+    if (state.mediaActive) state.expandedMode = "expanded-media";
+    else if (state.timer.running || state.timer.paused) state.expandedMode = "expanded-timer";
+    else if (state.flashlightLevel > 0) state.expandedMode = "expanded-flashlight";
+    else state.expandedMode = "expanded-controls";
+    refreshView(true);
+  }
+
+  function handlePillTap() {
+    if (state.mode === "idle") {
+      haptic(0);
+      openHubDefault();
       return;
     }
     if (state.mode === "compact") {
       haptic(0);
-      state.expandedMode = state.mediaActive ? "expanded-media" : "expanded-flashlight";
-      refreshView(true);
+      openHubDefault();
       return;
     }
     if (state.mode === "banner" && state.banner) {
@@ -1755,12 +2267,18 @@ function installCove() {
       if (bundle) launchApp(bundle);
       return;
     }
+    if (state.mode === "hud") {
+      haptic(0);
+      state.hud = null;
+      hudToken++;
+      openHubDefault();
+    }
   }
 
-  function handleCoveLongPress() {
+  function handleLongPress() {
     if (state.mode === "banner" && state.banner) {
       haptic(1);
-      bannerToken++; // Pause auto-dismiss while reading full notification
+      bannerToken++;
       state.expandedMode = "expanded-notification";
       refreshView(true);
       return;
@@ -1768,22 +2286,20 @@ function installCove() {
     if (state.mode === "compact") {
       haptic(1);
       if (state.mediaActive) togglePlayPause();
+      else if (state.timer.running || state.timer.paused) toggleTimerPause();
       else if (state.flashlightLevel > 0) setFlashlightLevel(0);
       return;
     }
-    if (state.mode === "idle" && boolPref("idleShelf", true)) {
+    if (state.mode === "idle") {
       haptic(1);
-      sampleTraffic();
-      state.expandedMode = "expanded-shelf";
+      state.expandedMode = "expanded-customize";
       refreshView(true);
     }
   }
 
   function handleSwipeUp() {
-    if (state.expandedMode) {
-      collapseExpanded();
-      return;
-    }
+    if (state.timer.ringing) { stopTimerAlarm(); return; }
+    if (state.expandedMode) { collapseExpanded(); return; }
     if (state.banner) {
       haptic(0);
       state.banner = null;
@@ -1799,25 +2315,47 @@ function installCove() {
     }
   }
 
+  function handleSwipeDown() {
+    if (state.mode === "idle" || state.mode === "compact") {
+      haptic(0);
+      openHubDefault();
+    } else if (state.mode === "banner" && state.banner) {
+      haptic(0);
+      bannerToken++;
+      state.expandedMode = "expanded-notification";
+      refreshView(true);
+    }
+  }
+
+  function handleSwipeHorizontal(dir) {
+    if (state.mode === "compact" && state.mediaActive) {
+      haptic(0);
+      nudgeCard(dir < 0 ? -12 : 12);
+      changeTrack(dir < 0 ? 1 : -1); // swipe left = next, swipe right = previous
+    }
+  }
+
   function handleButtonTag(tag) {
     haptic(0);
+    if (tag === TAB_MEDIA) { state.expandedMode = "expanded-media"; refreshView(true); return; }
+    if (tag === TAB_TIMER) { state.expandedMode = "expanded-timer"; refreshView(true); return; }
+    if (tag === TAB_CONTROLS) { readBrightness(); state.expandedMode = "expanded-controls"; refreshView(true); return; }
+    if (tag === TAB_CUSTOMIZE) { state.expandedMode = "expanded-customize"; refreshView(true); return; }
+
     if (tag === BTN_PREV) { changeTrack(-1); return; }
     if (tag === BTN_PLAY) { togglePlayPause(); return; }
     if (tag === BTN_NEXT) { changeTrack(1); return; }
+    if (tag === BTN_VOL_DOWN) { stepVolume(-1); return; }
+    if (tag === BTN_VOL_UP) { stepVolume(1); return; }
     if (tag === BTN_OPEN_MEDIA) {
-      const b = state.media.bundleId;
+      const b = state.media.bundleId || "com.apple.Music";
       state.expandedMode = null;
       refreshView(false);
-      if (b) launchApp(b);
+      launchApp(b);
       return;
     }
-    if (tag === BTN_TO_FLASH) {
+    if (tag === BTN_TO_FLASH || tag === BTN_CTRL_TORCH_DIM) {
       state.expandedMode = "expanded-flashlight";
-      refreshView(true);
-      return;
-    }
-    if (tag === BTN_TO_MEDIA) {
-      state.expandedMode = "expanded-media";
       refreshView(true);
       return;
     }
@@ -1847,17 +2385,17 @@ function installCove() {
       refreshView(false);
       return;
     }
-    if (tag === BTN_SHELF_TORCH) {
+    if (tag === BTN_CTRL_TORCH) {
       setFlashlightLevel(state.flashlightLevel > 0 ? 0 : 4);
       refreshView(true);
       return;
     }
-    if (tag === BTN_SHELF_SILENT) {
+    if (tag === BTN_CTRL_SILENT) {
       toggleSilentMode();
       after(0.08, () => { pollRinger(true); refreshView(true); });
       return;
     }
-    if (tag === BTN_SHELF_SHOT) {
+    if (tag === BTN_CTRL_SHOT) {
       state.expandedMode = null;
       refreshView(false);
       after(0.45, () => safely("screenshot", () => {
@@ -1866,23 +2404,81 @@ function installCove() {
       }));
       return;
     }
-    if (tag === BTN_SHELF_LOCK) {
+    if (tag === BTN_CTRL_LOCK) {
       state.expandedMode = null;
       refreshView(false);
-      after(0.18, () => safely("lock", () => {
+      after(0.20, () => safely("lock", () => {
         const app = cls("UIApplication").sharedApplication();
         if (supports(app, "_simulateLockButtonPress")) app._simulateLockButtonPress();
       }));
       return;
     }
-    if (tag === BTN_SHELF_RESUME) {
-      togglePlayPause();
-      state.expandedMode = "expanded-media";
+    if (tag >= BTN_BRIGHT_BASE + 1 && tag <= BTN_BRIGHT_BASE + 4) {
+      const lvl = (tag - BTN_BRIGHT_BASE) * 0.25;
+      setBrightness(lvl);
+      refreshView(true);
+      return;
+    }
+    if (tag >= BTN_TIMER_PRESET_BASE && tag < BTN_TIMER_PRESET_BASE + TIMER_PRESETS_MIN.length) {
+      const mins = TIMER_PRESETS_MIN[tag - BTN_TIMER_PRESET_BASE];
+      startTimerSeconds(mins * 60);
+      return;
+    }
+    if (tag === BTN_TIMER_TOGGLE) { toggleTimerPause(); return; }
+    if (tag === BTN_TIMER_PLUS1) { addTimerMinute(); return; }
+    if (tag === BTN_TIMER_CANCEL) { cancelTimer(); return; }
+    if (tag === BTN_TIMER_STOP_ALARM) { stopTimerAlarm(); return; }
+
+    // Live on-notch customizer buttons
+    if (tag === BTN_CUST_RESTING) {
+      const next = String(prefVal("restingStyle", "Handle")) === "Handle" ? "Hidden" : "Handle";
+      saveLiveOverride("restingStyle", next);
+      refreshView(true);
+      return;
+    }
+    if (tag >= BTN_CUST_ACCENT_BASE && tag < BTN_CUST_ACCENT_BASE + ACCENT_NAMES.length) {
+      saveLiveOverride("accent", ACCENT_NAMES[tag - BTN_CUST_ACCENT_BASE]);
+      refreshView(true);
+      return;
+    }
+    if (tag >= BTN_CUST_FEEL_BASE && tag < BTN_CUST_FEEL_BASE + FEEL_NAMES.length) {
+      saveLiveOverride("feel", FEEL_NAMES[tag - BTN_CUST_FEEL_BASE]);
+      nudgeCard(0);
+      refreshView(true);
+      return;
+    }
+    if (tag === BTN_CUST_W_DEC) {
+      saveLiveOverride("widthAdjust", coveClamp(numPref("widthAdjust", 0, -20, 20) - 4, -20, 20));
+      refreshView(true);
+      return;
+    }
+    if (tag === BTN_CUST_W_INC) {
+      saveLiveOverride("widthAdjust", coveClamp(numPref("widthAdjust", 0, -20, 20) + 4, -20, 20));
+      refreshView(true);
+      return;
+    }
+    if (tag === BTN_CUST_D_DEC) {
+      saveLiveOverride("dropAdjust", coveClamp(numPref("dropAdjust", 0, -6, 10) - 2, -6, 10));
+      refreshView(true);
+      return;
+    }
+    if (tag === BTN_CUST_D_INC) {
+      saveLiveOverride("dropAdjust", coveClamp(numPref("dropAdjust", 0, -6, 10) + 2, -6, 10));
+      refreshView(true);
+      return;
+    }
+    if (tag === BTN_CUST_RESET) {
+      liveOverrides = {};
+      saveLiveOverride("widthAdjust", 0);
+      saveLiveOverride("dropAdjust", 0);
+      saveLiveOverride("restingStyle", "Handle");
+      saveLiveOverride("accent", "Auto");
+      saveLiveOverride("feel", "Bouncy");
       refreshView(true);
     }
   }
 
-  // ---------------- system actions ----------------
+  // ---------------- native hardware actions ----------------
   function launchApp(bundleId) {
     if (!bundleId) return;
     safely("launch app", () => {
@@ -1891,6 +2487,42 @@ function installCove() {
         app.launchApplicationWithIdentifier_suspended_(String(bundleId), false);
       }
     });
+  }
+
+  function readBrightness() {
+    safely("read brightness", () => {
+      const scr = cls("UIScreen") && cls("UIScreen").mainScreen();
+      if (scr && supports(scr, "brightness")) {
+        const b = Number(scr.brightness());
+        if (Number.isFinite(b) && b >= 0) state.brightness = coveClamp(b, 0, 1);
+      }
+    });
+  }
+
+  function setBrightness(level) {
+    const val = coveClamp(Number(level) || 0.5, 0.05, 1.0);
+    state.brightness = val;
+    safely("set brightness", () => {
+      const scr = cls("UIScreen") && cls("UIScreen").mainScreen();
+      if (scr && supports(scr, "setBrightness:")) scr.setBrightness_(val);
+    });
+  }
+
+  function stepVolume(dir) {
+    safely("step volume", () => {
+      const vc = cls("SBVolumeControl") ? read(cls("SBVolumeControl"), "sharedInstance") : null;
+      if (vc) {
+        if (dir > 0 && supports(vc, "increaseVolume")) { vc.increaseVolume(); return; }
+        if (dir < 0 && supports(vc, "decreaseVolume")) { vc.decreaseVolume(); return; }
+        if (dir > 0 && supports(vc, "volumeStepUp")) { vc.volumeStepUp(); return; }
+        if (dir < 0 && supports(vc, "volumeStepDown")) { vc.volumeStepDown(); return; }
+      }
+      const avc = cls("AVSystemController") ? read(cls("AVSystemController"), "sharedAVSystemController") : null;
+      if (avc && supports(avc, "changeVolumeBy:forCategory:")) {
+        avc.changeVolumeBy_forCategory_(dir > 0 ? 0.08 : -0.08, "Audio/Video");
+      }
+    });
+    state.volume = coveClamp((state.volume >= 0 ? state.volume : 0.5) + (dir > 0 ? 0.08 : -0.08), 0, 1);
   }
 
   function mediaController() {
@@ -2001,13 +2633,10 @@ function installCove() {
         rate = Number(info.kMRMediaRemoteNowPlayingInfoPlaybackRate) || 0;
       }
       if (info.kMRMediaRemoteNowPlayingInfoTimestamp) {
-        const tsObj = info.kMRMediaRemoteNowPlayingInfoTimestamp;
-        const tsVal = read(tsObj, "timeIntervalSince1970");
+        const tsVal = read(info.kMRMediaRemoteNowPlayingInfoTimestamp, "timeIntervalSince1970");
         if (tsVal) timestamp = Number(tsVal);
       }
-      if (info.kMRMediaRemoteNowPlayingInfoArtworkData) {
-        artData = info.kMRMediaRemoteNowPlayingInfoArtworkData;
-      }
+      if (info.kMRMediaRemoteNowPlayingInfoArtworkData) artData = info.kMRMediaRemoteNowPlayingInfoArtworkData;
     }
 
     let bundleId = "";
@@ -2018,8 +2647,7 @@ function installCove() {
     if (playing) state.media.pausedAt = 0;
     else if (prevPlaying && hasTrack) state.media.pausedAt = Date.now();
 
-    // Keep compact pill alive for 15 s after pausing so user can easily hit resume.
-    const recentlyPaused = hasTrack && state.media.pausedAt > 0 && (Date.now() - state.media.pausedAt < 15000);
+    const recentlyPaused = hasTrack && state.media.pausedAt > 0 && (Date.now() - state.media.pausedAt < 18000);
     const active = (hasTrack && (playing || recentlyPaused)) ||
       (state.expandedMode === "expanded-media" && hasTrack);
 
@@ -2053,13 +2681,11 @@ function installCove() {
     state.media.timestamp = timestamp;
     state.mediaActive = active;
 
-    if (!active && state.expandedMode === "expanded-media") state.expandedMode = null;
     if (changed || forceUi) refreshView(false);
   }
 
   function pollFlashlight() {
-    if (!on) return;
-    if (Date.now() < demoFlashUntil) return;
+    if (!on || Date.now() < demoFlashUntil) return;
     if (!boolPref("flashlight", true)) {
       if (state.flashlightLevel !== 0) {
         state.flashlightLevel = 0;
@@ -2103,7 +2729,6 @@ function installCove() {
           kind: "charging",
           icon: "bolt.fill",
           title: st === 3 ? "Fully Charged" : "Charging",
-          subtitle: null,
           badge: (pct >= 0 ? pct : 100) + "%",
           progress: pct >= 0 ? pct / 100 : 1,
           accent: [0.20, 0.85, 0.42]
@@ -2134,11 +2759,7 @@ function installCove() {
       const info = cls("NSProcessInfo") ? read(cls("NSProcessInfo"), "processInfo") : null;
       if (!info || !supports(info, "isLowPowerModeEnabled")) return;
       const lpm = !!info.isLowPowerModeEnabled();
-      if (!lpmInit) {
-        lpmInit = true;
-        state.lowPower = lpm;
-        return;
-      }
+      if (!lpmInit) { lpmInit = true; state.lowPower = lpm; return; }
       if (lpm !== state.lowPower) {
         state.lowPower = lpm;
         showHud({
@@ -2160,11 +2781,7 @@ function installCove() {
       const rc = read(app, "ringerControl");
       if (!rc) return;
       const muted = !!read(rc, "_accessibilityIsRingerMuted");
-      if (!ringerInit) {
-        ringerInit = true;
-        state.ringerMuted = muted;
-        return;
-      }
+      if (!ringerInit) { ringerInit = true; state.ringerMuted = muted; return; }
       if (muted !== state.ringerMuted) {
         state.ringerMuted = muted;
         if (!silentUpdate) triggerRingerHud(muted);
@@ -2184,10 +2801,22 @@ function installCove() {
     }, 2.1);
   }
 
+  function triggerVolumeHud(vol) {
+    const v = coveClamp(Number(vol) || 0, 0, 1);
+    const icon = v <= 0.01 ? "speaker.slash.fill" : v < 0.4 ? "speaker.wave.1.fill" : v < 0.75 ? "speaker.wave.2.fill" : "speaker.wave.3.fill";
+    showHud({
+      kind: "volume",
+      icon,
+      title: "Volume",
+      progress: v,
+      accent: [0.95, 0.96, 0.98]
+    }, 1.8);
+  }
+
   let audioInit = false;
-  function pollAudioRoute() {
+  function pollAudioAndVolume() {
     if (!on) return;
-    safely("audio route", () => {
+    safely("audio", () => {
       let AV = cls("AVAudioSession");
       if (!AV) {
         const b = cls("NSBundle").bundleWithPath_("/System/Library/Frameworks/AVFAudio.framework");
@@ -2196,7 +2825,21 @@ function installCove() {
       }
       if (!AV) return;
       const sess = read(AV, "sharedInstance");
-      const route = sess ? read(sess, "currentRoute") : null;
+      if (!sess) return;
+
+      // Volume change detection
+      if (supports(sess, "outputVolume")) {
+        const vol = Number(sess.outputVolume());
+        if (Number.isFinite(vol) && vol >= 0) {
+          if (state.volume < 0) state.volume = vol;
+          else if (Math.abs(vol - state.volume) >= 0.03) {
+            state.volume = vol;
+            triggerVolumeHud(vol);
+          }
+        }
+      }
+
+      const route = read(sess, "currentRoute");
       const outputs = route ? read(route, "outputs") : null;
       if (!outputs || !outputs.length) return;
       const out = outputs[0];
@@ -2207,12 +2850,13 @@ function installCove() {
       if (!audioInit) {
         audioInit = true;
         state.audioRouteKey = key;
+        if (portName) state.audioRouteName = portName;
         return;
       }
       if (key !== state.audioRouteKey) {
         state.audioRouteKey = key;
-        const external = /bluetooth|headphone|airplay|car/i.test(portType);
-        if (external && portName) {
+        state.audioRouteName = portName || "iPhone";
+        if (/bluetooth|headphone|airplay|car/i.test(portType) && portName) {
           haptic(0);
           showHud({
             kind: "audioRoute",
@@ -2227,25 +2871,7 @@ function installCove() {
     });
   }
 
-  function sampleTraffic() {
-    if (typeof traffic !== "function") return;
-    safely("traffic", () => {
-      const pair = traffic();
-      if (!Array.isArray(pair) || pair.length < 2) return;
-      const now = Date.now();
-      if (state.lastTraffic && now > state.lastTrafficAt) {
-        const dt = (now - state.lastTrafficAt) / 1000;
-        if (dt >= 0.25) {
-          state.netDown = Math.max(0, (pair[0] - state.lastTraffic[0]) / dt);
-          state.netUp = Math.max(0, (pair[1] - state.lastTraffic[1]) / dt);
-        }
-      }
-      state.lastTraffic = pair;
-      state.lastTrafficAt = now;
-    });
-  }
-
-  function updateLiveExpandedLabels() {
+  function updateLiveExpandedProgress() {
     if (state.mode === "expanded-media" && liveProgressFill && liveProgressTrackW > 0) {
       const live = livePlaybackProgress();
       const fillW = Math.max(4, Math.round(liveProgressTrackW * live.ratio));
@@ -2253,15 +2879,6 @@ function installCove() {
       if (liveElapsedLabel) safely("prog el", () => liveElapsedLabel.setText_(coveFormatDuration(live.elapsed)));
       if (liveRemainLabel && live.duration > 0) {
         safely("prog rem", () => liveRemainLabel.setText_("-" + coveFormatDuration(Math.max(0, live.duration - live.elapsed))));
-      }
-    }
-    if (state.mode === "expanded-shelf" && liveSpeedLabel) {
-      sampleTraffic();
-      safely("speed text", () => liveSpeedLabel.setText_(
-        "↑ " + coveFormatSpeed(state.netUp) + "  ↓ " + coveFormatSpeed(state.netDown)
-      ));
-      if (liveBatteryLabel && state.batteryPct >= 0) {
-        safely("bat text", () => liveBatteryLabel.setText_(state.batteryPct + "%"));
       }
     }
   }
@@ -2311,8 +2928,31 @@ function installCove() {
 
   // ---------------- preview demo runner ----------------
   function runPreviewDemo() {
-    const pick = String(prefVal("previewMode", "Now Playing"));
+    const pick = String(prefVal("previewMode", "Open Hub"));
     debugLog("Preview", pick);
+    if (pick === "Open Hub") {
+      readBrightness();
+      state.expandedMode = "expanded-controls";
+      refreshView(true);
+      return;
+    }
+    if (pick === "Live Timer") {
+      startTimerSeconds(180);
+      state.expandedMode = "expanded-timer";
+      refreshView(true);
+      return;
+    }
+    if (pick === "Volume HUD") {
+      showHud({
+        kind: "volume",
+        icon: "speaker.wave.2.fill",
+        title: "Volume",
+        progress: 0.68,
+        accent: [0.95, 0.96, 0.98],
+        isPreview: true
+      }, 2.4);
+      return;
+    }
     if (pick === "Charging") {
       showHud({
         kind: "charging",
@@ -2322,7 +2962,7 @@ function installCove() {
         progress: 0.84,
         accent: [0.20, 0.85, 0.42],
         isPreview: true
-      }, 3.2);
+      }, 3.0);
       return;
     }
     if (pick === "Silent Mode") {
@@ -2334,7 +2974,7 @@ function installCove() {
         accent: [1.0, 0.27, 0.23],
         shake: true,
         isPreview: true
-      }, 3.0);
+      }, 2.8);
       return;
     }
     if (pick === "AirPods") {
@@ -2346,7 +2986,7 @@ function installCove() {
         badge: "On",
         accent: [0.22, 0.84, 0.48],
         isPreview: true
-      }, 3.4);
+      }, 3.2);
       return;
     }
     if (pick === "Notification") {
@@ -2355,27 +2995,13 @@ function installCove() {
         bundleId: "com.apple.MobileSMS",
         appName: "Messages",
         title: "Messages",
-        message: "Cove morphs straight out of the iPhone 14 notch. Tap to open or swipe up.",
+        message: "Cove springs smoothly out of your iPhone 14 notch. Tap to open or swipe up.",
         timeLabel: "now"
       }, 5.0);
       return;
     }
-    if (pick === "Flashlight") {
-      demoFlashUntil = Date.now() + 10000;
-      const prev = state.flashlightLevel;
-      state.flashlightLevel = prev > 0 ? prev : 3;
-      state.expandedMode = "expanded-flashlight";
-      refreshView(true);
-      return;
-    }
-    if (pick === "Quick Shelf") {
-      sampleTraffic();
-      state.expandedMode = "expanded-shelf";
-      refreshView(true);
-      return;
-    }
-    // Now Playing demo: briefly shows compact chin then blooms into expanded card
-    demoMediaUntil = Date.now() + 12000;
+    // Now Playing demo
+    demoMediaUntil = Date.now() + 14000;
     state.media.hasTrack = true;
     state.media.playing = true;
     state.media.title = "Midnight City";
@@ -2389,7 +3015,7 @@ function installCove() {
     state.expandedMode = null;
     refreshView(true);
     const tok = morphGen;
-    after(1.35, () => {
+    after(1.3, () => {
       if (!on || Date.now() > demoMediaUntil) return;
       if (state.mode === "compact" && morphGen === tok) {
         state.expandedMode = "expanded-media";
@@ -2399,11 +3025,10 @@ function installCove() {
   }
 
   // ---------------- SpringBoard hooks ----------------
-  // Only methods with object or primitive arguments are hooked (no ObjC blocks).
   function installHooks() {
     const hBanner = hook("SBNotificationBannerDestination", "postNotificationRequest:", (self, orig, req) => {
       let suppress = false;
-      try { suppress = receiveNotification(req); } catch (e) { debugLog("banner hook err", e); }
+      try { suppress = receiveNotification(req); } catch (e) { debugLog("banner err", e); }
       if (suppress) return;
       return orig(req);
     });
@@ -2432,7 +3057,16 @@ function installCove() {
       return r;
     });
 
-    // Safe lock/unlock transition observer (mirrors DriftLive & Snowfall)
+    // Safe volume button observer (triggers instant notch Volume HUD)
+    function onVolChange(self, orig) {
+      const r = orig.apply(null, Array.prototype.slice.call(arguments, 2));
+      if (on) after(0.04, () => pollAudioAndVolume());
+      return r;
+    }
+    for (const sel of ["increaseVolume", "decreaseVolume", "changeVolumeByDelta:"]) {
+      try { hook("SBVolumeControl", sel, onVolChange); } catch (e) {}
+    }
+
     function onUnlockCheck(self, orig) {
       const r = orig.apply(null, Array.prototype.slice.call(arguments, 2));
       after(0.05, () => checkLockTransition());
@@ -2446,21 +3080,18 @@ function installCove() {
       try { hook("SBCoverSheetPresentationManager", sel, onUnlockCheck); } catch (e) {}
     }
 
-    log(TAG + " " + COVE_VERSION + " • banner:" + hBanner + " media:" + (hMedia1 || hMedia2) + " ringer:" + hRinger + " touch:" + hasInteractiveTarget);
+    log(TAG + " " + COVE_VERSION + " • banner:" + hBanner + " media:" + (hMedia1 || hMedia2) +
+      " ringer:" + hRinger + " touch:" + hasInteractivePanel + " spring:" + !!sharedAnimBlock);
   }
 
   let lockInit = false;
   function checkLockTransition() {
     if (!on) return;
     const nowLocked = isDeviceLocked();
-    if (!lockInit) {
-      lockInit = true;
-      state.locked = nowLocked;
-      return;
-    }
+    if (!lockInit) { lockInit = true; state.locked = nowLocked; return; }
     if (state.locked && !nowLocked) {
       state.locked = false;
-      if (!state.banner && !state.expandedMode && !state.hud) {
+      if (!state.banner && !state.expandedMode && !state.hud && !state.timer.ringing) {
         showHud({
           kind: "unlock",
           icon: "lock.open.fill",
@@ -2478,7 +3109,7 @@ function installCove() {
     }
   }
 
-  // ---------------- periodic lightweight tick ----------------
+  // ---------------- periodic tick ----------------
   function tick() {
     if (!on) return;
     if (!screenIsOn()) return;
@@ -2497,10 +3128,9 @@ function installCove() {
     pollBattery();
     pollLowPowerMode();
     pollRinger(false);
-    pollAudioRoute();
-    if (state.expandedMode === "expanded-media" || state.expandedMode === "expanded-shelf") {
-      updateLiveExpandedLabels();
-    }
+    pollAudioAndVolume();
+    tickTimer();
+    updateLiveExpandedProgress();
   }
 
   // ---------------- teardown & lifecycle ----------------
@@ -2516,8 +3146,11 @@ function installCove() {
     state.hud = null;
     state.mediaActive = false;
     state.flashlightLevel = 0;
+    state.timer.running = false;
+    state.timer.paused = false;
+    state.timer.ringing = false;
     currentContentSig = "";
-    clearContentHost();
+    clearContent();
     if (win) {
       safely("hide win", () => {
         win.setUserInteractionEnabled_(false);
@@ -2528,6 +3161,7 @@ function installCove() {
     coverSheetMethods = null;
   }
 
+  loadLiveOverrides();
   previewFlag = boolPref("preview", false);
   ensureWindow();
   installHooks();
@@ -2540,7 +3174,12 @@ function installCove() {
       runPreviewDemo();
       return;
     }
-    // Re-apply geometry/visibility if user adjusted notch profile, sliders or feature switches
+    // Clear live override if the user changed a preference in jinsb settings
+    liveOverrides = {};
+    safely("clear overrides", () => {
+      const ud = cls("NSUserDefaults") ? read(cls("NSUserDefaults"), "standardUserDefaults") : null;
+      if (ud && supports(ud, "removeObjectForKey:")) ud.removeObjectForKey_(LIVE_PREFS_KEY);
+    });
     currentContentSig = "";
     refreshView(true);
   });
@@ -2550,6 +3189,7 @@ function installCove() {
     if (!on) {
       teardown();
     } else {
+      loadLiveOverrides();
       previewFlag = boolPref("preview", false);
       ensureWindow();
       tick();
@@ -2569,6 +3209,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     COVE_VERSION,
     COVE_TAG,
+    COVE_ACCENTS,
     coveClamp,
     coveMetrics,
     coveStateSpec,
@@ -2576,10 +3217,10 @@ if (typeof module !== "undefined" && module.exports) {
     coveRimSegments,
     coveSegmentsToSvg,
     coveSpringParams,
+    coveResolveAccent,
     coveAppAccent,
     coveAudioRouteIcon,
     coveFormatDuration,
-    coveFormatSpeed,
     covePriorityMode
   };
 }
