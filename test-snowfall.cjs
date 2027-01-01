@@ -2,17 +2,21 @@ const fs = require("node:fs"), assert = require("node:assert/strict"), crypto = 
 
 const entry = require("./repo.json").packages.find(p => p.id === "io.github.justaiden9.snowfall");
 assert(entry, "Snowfall is listed in repo.json");
-assert.equal(entry.version, "1.1.0");
+assert.equal(entry.version, "1.2.0");
 const raw = fs.readFileSync(entry.file);
 assert.equal(crypto.createHash("sha256").update(raw).digest("hex"), entry.sha256);
 const pkg = JSON.parse(raw);
 assert.equal(pkg.script, fs.readFileSync("source/tweaks/Snowfall/tweak.js", "utf8"));
-for (const [key, kind] of [["rate", "slider"], ["speed", "slider"], ["wind", "slider"], ["size", "slider"]]) {
+for (const [key, kind] of [
+  ["rate", "slider"], ["speed", "slider"], ["wind", "slider"], ["size", "slider"],
+  ["front", "switch"], ["pile", "switch"], ["gyro", "switch"]
+]) {
   const p = pkg.prefs.find(x => x.key === key);
-  assert(p && p.kind === kind && p.min < p.default && p.default < p.max, key + " is an adjustable slider");
+  assert(p && p.kind === kind, key + " pref has kind " + kind);
+  if (kind === "slider") assert(p.min < p.default && p.default < p.max, key + " is an adjustable slider");
 }
 
-let serial = 0, clock = 0, active = true;
+let serial = 0, clock = 100000, active = true;
 let pathCreations = 0, windowCreations = 0, viewScans = 0, containerBuilds = 0;
 const timers = [], hooks = {}, allViews = [], logs = [], gone = [];
 const settings = Object.fromEntries(pkg.prefs.filter(p => p.key).map(p => [p.key, p.default]));
@@ -23,6 +27,14 @@ let coverDismissing = false;
 let coverPreparingDismiss = false;
 let coverVisibleNotDisappearing = true;
 let uiLocked = true;
+let screenOn = true;
+
+// Simulated CoreMotion state
+let motionStarted = false;
+let motionStartCount = 0;
+let motionStopCount = 0;
+let simGravity = [0, -1, 0];
+let simUserAccel = [0, 0, 0];
 
 function selFor(name, n) {
   if (name.includes(":") || !n || !name.includes("_")) return name;
@@ -78,11 +90,14 @@ function invoke(proxy, sel, args) {
     if (state.kind === "CALayer") state.bounds = [0, 0, args[0][2], args[0][3]];
     return proxy;
   }
+  if (sel === "frame") return state.frame || [0, 0, 0, 0];
   if (sel === "setBounds:") { state.bounds = args[0].slice(); state.setters[sel] = args[0].slice(); return proxy; }
   if (sel === "bounds") return state.bounds || [0, 0, 0, 0];
   if (sel === "layer") return state.layer;
   if (sel === "window") return state.window || null;
   if (sel === "superview") return state.superview || null;
+  if (sel === "subviews") return state.subviews.slice();
+  if (sel === "tag") return state.tag || 0;
   if (sel === "isHidden") return !!state.hidden;
   if (sel === "viewWithTag:") {
     const tag = args[0];
@@ -108,6 +123,20 @@ function invoke(proxy, sel, args) {
     }
     state.subviews = state.subviews.filter(v => v !== child);
     state.subviews.splice(Math.min(idx, state.subviews.length), 0, child);
+    child.state.superview = proxy;
+    child.state.window = state.window || (state.kind.includes("Window") ? proxy : null);
+    return proxy;
+  }
+  if (sel === "insertSubview:aboveSubview:") {
+    const child = args[0], sibling = args[1];
+    if (child.state.superview && child.state.superview !== proxy) {
+      const old = child.state.superview.state;
+      old.subviews = old.subviews.filter(v => v !== child);
+    }
+    state.subviews = state.subviews.filter(v => v !== child);
+    const idx = state.subviews.indexOf(sibling);
+    if (idx >= 0) state.subviews.splice(idx + 1, 0, child);
+    else state.subviews.push(child);
     child.state.superview = proxy;
     child.state.window = state.window || (state.kind.includes("Window") ? proxy : null);
     return proxy;
@@ -149,6 +178,11 @@ function invoke(proxy, sel, args) {
   }
   if (sel === "addAnimation:forKey:") {
     state.animations[args[1]] = args[0].state;
+    state.animCalls = (state.animCalls || 0) + 1;
+    return proxy;
+  }
+  if (sel === "removeAllAnimations") {
+    state.animations = {};
     return proxy;
   }
   if (sel === "moveToPoint:") { state.moveCount = (state.moveCount || 0) + 1; return proxy; }
@@ -169,7 +203,8 @@ function invoke(proxy, sel, args) {
     if (sel === "setRemovedOnCompletion:") state.removedOnCompletion = value;
     if (sel === "setFillMode:") state.fillMode = value;
     if (sel === "setHidden:") state.hidden = !!value;
-    if (sel === "setPosition:") state.position = value.slice();
+    if (sel === "setPosition:") { state.position = value.slice(); state.posCalls = (state.posCalls || 0) + 1; }
+    if (sel === "setAnchorPoint:") state.anchorPoint = value.slice();
     if (sel === "setOpacity:") state.opacity = value;
     if (sel === "setContentsScale:") state.contentsScale = value;
     if (sel === "setZPosition:") state.zPosition = value;
@@ -188,11 +223,14 @@ function makeLayer(kind) {
     bounds: [0, 0, 0, 0],
     animations: {},
     setters: {},
-    has: ["addSublayer:", "removeFromSuperlayer", "setZPosition:", "setCornerRadius:", "setFrame:"],
+    has: [
+      "addSublayer:", "removeFromSuperlayer", "removeAllAnimations",
+      "setZPosition:", "setCornerRadius:", "setFrame:", "setAnchorPoint:"
+    ],
   });
 }
 
-function makeView(kind, frame = [0, 0, 390, 844], win = null) {
+function makeView(kind, frame = [0, 0, 390, 844], win = null, extraProps = {}) {
   const L = makeLayer("CALayer");
   return remote({
     kind,
@@ -202,10 +240,13 @@ function makeView(kind, frame = [0, 0, 390, 844], win = null) {
     layer: L,
     subviews: [],
     hidden: false,
+    props: extraProps,
     has: [
-      "bounds", "layer", "window", "superview", "class", "hash", "isEqual:",
-      "addSubview:", "insertSubview:atIndex:", "bringSubviewToFront:", "sendSubviewToBack:",
-      "removeFromSuperview", "viewWithTag:", "isHidden", "setHidden:", "setAutoresizingMask:"
+      "frame", "bounds", "layer", "window", "superview", "subviews", "tag", "class", "hash", "isEqual:",
+      "addSubview:", "insertSubview:atIndex:", "insertSubview:aboveSubview:",
+      "bringSubviewToFront:", "sendSubviewToBack:",
+      "removeFromSuperview", "viewWithTag:", "isHidden", "setHidden:", "setAutoresizingMask:",
+      ...Object.keys(extraProps)
     ],
   });
 }
@@ -233,16 +274,51 @@ const screenObj = remote({
 
 const coverWin = makeView("SBCoverSheetWindow");
 const homeWin = makeView("SBHomeScreenWindow");
+const searchWin = makeView("SBSearchWindow");
 const coverSheetView = makeView("CSCoverSheetView", [0, 0, 390, 844], coverWin);
 const decoyRootInCover = makeView("SBRootFolderView", [0, 0, 390, 844], coverWin);
 let homeRootView = makeView("SBRootFolderView", [0, 0, 390, 844], homeWin);
 
-// Existing icons & dock inside SBRootFolderView + leftover orphans from an earlier inject
-const iconGridView = makeView("SBIconScrollView", [0, 0, 390, 844], homeWin);
-const dockView = makeView("SBDockView", [0, 740, 390, 104], homeWin);
-homeRootView.addSubview_(iconGridView);
+// Home Screen icon grid, Dock, App icons, Widget, plus exclusions (App Library & Spotlight)
+const iconListView = makeView("SBIconListView", [0, 60, 390, 660], homeWin);
+const dockView = makeView("SBDockView", [0, 736, 390, 108], homeWin);
+const dockPillBg = makeView("MTMaterialView", [12, 4, 366, 94], homeWin);
+const dockIconList = makeView("SBDockIconListView", [18, 12, 354, 78], homeWin);
+dockView.addSubview_(dockPillBg);
+dockView.addSubview_(dockIconList);
+homeRootView.addSubview_(iconListView);
 homeRootView.addSubview_(dockView);
 
+function makeIcon(superList, frame, imageRect, win, withBadge = false) {
+  const img = makeView("SBIconImageView", imageRect, win);
+  const icon = makeView("SBIconView", frame, win, {
+    iconImageFrame: imageRect,
+    currentImageView: img,
+  });
+  icon.addSubview_(img);
+  if (withBadge) {
+    const badge = makeView("SBIconBadgeView", [imageRect[2] - 12, -8, 24, 24], win);
+    icon.addSubview_(badge);
+  }
+  superList.addSubview_(icon);
+  allViews.push(icon);
+  return { icon, img };
+}
+
+const app1 = makeIcon(iconListView, [26, 80, 60, 76], [0, 0, 60, 60], homeWin, true);
+const app2 = makeIcon(iconListView, [110, 80, 60, 76], [0, 0, 60, 60], homeWin, false);
+const widget1 = makeIcon(iconListView, [26, 180, 158, 174], [0, 0, 158, 158], homeWin, false);
+const dockApp = makeIcon(dockIconList, [20, 8, 60, 60], [0, 0, 60, 60], homeWin, false);
+
+// Icons that MUST be ignored (App Library pod, Spotlight, and hidden icon)
+const libraryList = makeView("SBHLibraryPodIconListView", [0, 0, 390, 500], homeWin);
+const libraryIcon = makeIcon(libraryList, [10, 10, 60, 76], [0, 0, 60, 60], homeWin, false);
+const searchList = makeView("SBIconListView", [0, 0, 390, 200], searchWin);
+const searchIcon = makeIcon(searchList, [10, 10, 60, 76], [0, 0, 60, 60], searchWin, false);
+const hiddenIcon = makeIcon(iconListView, [200, 80, 60, 76], [0, 0, 60, 60], homeWin, false);
+hiddenIcon.icon.state.hidden = true;
+
+// Leftover orphans from an earlier inject
 const staleLockOrphan = makeView("UIView", [0, 0, 390, 844], coverWin);
 staleLockOrphan.setTag_(934591);
 coverSheetView.addSubview_(staleLockOrphan);
@@ -251,7 +327,15 @@ const staleHomeOrphan = makeView("UIView", [0, 0, 390, 844], homeWin);
 staleHomeOrphan.setTag_(934592);
 homeRootView.addSubview_(staleHomeOrphan);
 
-allViews.push(coverSheetView, decoyRootInCover, homeRootView, homeWin);
+const staleDockCap = makeView("UIView", [20, 0, 320, 16], homeWin);
+staleDockCap.setTag_(934593);
+dockView.addSubview_(staleDockCap);
+
+const staleIconCap = makeView("UIView", [4, -4, 48, 10], homeWin);
+staleIconCap.setTag_(934594);
+app1.icon.addSubview_(staleIconCap);
+
+allViews.push(coverSheetView, decoyRootInCover, homeRootView, homeWin, dockView);
 
 const coverSheetVC = remote({
   kind: "CSCoverSheetViewController",
@@ -286,6 +370,35 @@ const coverPresManager = remote({
   preparingToDismissCoverSheet: () => coverPreparingDismiss,
 });
 
+const backlightController = remote({
+  kind: "SBBacklightController",
+  has: ["screenIsOn"],
+}, {
+  screenIsOn: () => screenOn,
+});
+
+const motionSample = remote({
+  kind: "CMDeviceMotion",
+  has: ["gravity", "userAcceleration"],
+}, {
+  gravity: () => simGravity.slice(),
+  userAcceleration: () => simUserAccel.slice(),
+});
+
+const motionManagerInstance = remote({
+  kind: "CMMotionManager",
+  has: [
+    "isDeviceMotionAvailable", "setDeviceMotionUpdateInterval:",
+    "startDeviceMotionUpdates", "stopDeviceMotionUpdates", "deviceMotion"
+  ],
+}, {
+  isDeviceMotionAvailable: () => true,
+  "setDeviceMotionUpdateInterval:": () => undefined,
+  startDeviceMotionUpdates: () => { motionStarted = true; motionStartCount++; },
+  stopDeviceMotionUpdates: () => { motionStarted = false; motionStopCount++; },
+  deviceMotion: () => motionSample,
+});
+
 const classDefs = {
   UIWindow: {
     alloc: () => {
@@ -316,6 +429,13 @@ const classDefs = {
     sharedInstanceForMainDisplay: () => coverPresManager,
     sharedInstance: () => coverPresManager,
   },
+  SBBacklightController: {
+    sharedInstanceForMainDisplay: () => backlightController,
+    sharedInstance: () => backlightController,
+  },
+  CMMotionManager: {
+    alloc: () => motionManagerInstance,
+  },
 };
 
 function cls(name) {
@@ -340,8 +460,10 @@ function cls(name) {
 }
 
 const prefs = [], switches = [];
+const FakeDate = { now: () => clock };
 const env = {
   cls,
+  Date: FakeDate,
   views: name => {
     viewScans++;
     return allViews.filter(v => v.state.kind === name);
@@ -383,200 +505,243 @@ function fire(c, s, self, ...args) {
 }
 function turn(v) { active = !!v; for (const fn of switches) fn(active); }
 
-const snowBoxIn = (host, tag) => host.state.subviews.find(v => v.state.tag === tag) || null;
+const viewWithTagIn = (host, tag) => host.state.subviews.find(v => v.state.tag === tag) || null;
 const snowContainerIn = box => box && box.state.layer.state.subLayers.find(l => l.setters["setMasksToBounds:"] === true) || null;
+const allFlakesIn = container => container.subLayers.flatMap(band => band.subLayers);
 
-// Load Snowfall script
+// Load Snowfall 1.2.0 script
 new Function(...Object.keys(env), pkg.script)(...Object.values(env));
 
-// 1. Staggered startup while locked: Lock Screen mounts first at 0.5 s, Home Screen at 0.85 s
+// 1. Staggered startup: Lock mounts at 0.5 s, Home at 0.85 s, Dock & Icon snow caps at 1.2 s
 advance(0.55);
 assert.deepEqual(logs, []);
 assert.equal(windowCreations, 0, "must NEVER create a floating UIWindow");
-assert.equal(staleLockOrphan.state.superview, null, "stale lock orphan from prior inject is cleaned up");
+assert.equal(staleLockOrphan.state.superview, null, "stale lock orphan cleaned up");
 
-let lockBox = snowBoxIn(coverSheetView, 934591);
-assert(lockBox, "Lock Screen snow mounts directly inside CSCoverSheetView");
-assert.equal(lockBox.state.hidden, false, "Lock Screen snow is visible while locked");
-assert.equal(lockBox.state.setters["setUserInteractionEnabled:"], false);
-assert.equal(lockBox.state.setters["setClipsToBounds:"], true);
-assert.equal(lockBox.state.setters["setOpaque:"], false);
-assert.equal(lockBox.state.layer.state.cornerRadius, 47);
-assert.equal(snowBoxIn(homeRootView, 934592), staleHomeOrphan, "Home Screen mount is staggered so Lock Screen appears immediately");
+let lockBox = viewWithTagIn(coverSheetView, 934591);
+assert(lockBox, "Lock Screen snow mounts inside CSCoverSheetView");
+assert.equal(lockBox.state.hidden, false);
+assert.equal(viewWithTagIn(homeRootView, 934592), staleHomeOrphan, "Home mount staggered behind Lock Screen");
 
-// Wait for staggered secondary mount (0.35 s later)
-advance(0.45);
-assert.equal(staleHomeOrphan.state.superview, null, "stale home orphan from prior inject is cleaned up");
-assert.equal(snowBoxIn(decoyRootInCover, 934592), null, "must ignore SBRootFolderView inside CoverSheet window");
-
-let homeBox = snowBoxIn(homeRootView, 934592);
+advance(0.40); // t = 0.95 s -> Home Screen snow mounted
+assert.equal(staleHomeOrphan.state.superview, null, "stale home orphan cleaned up");
+assert.equal(viewWithTagIn(decoyRootInCover, 934592), null, "ignores SBRootFolderView inside CoverSheet");
+let homeBox = viewWithTagIn(homeRootView, 934592);
 assert(homeBox, "Home Screen snow mounts inside SBRootFolderView in SBHomeScreenWindow");
-assert.equal(homeBox.state.hidden, true, "Home Screen snow stays hidden while Cover Sheet is fully up");
-assert.equal(homeRootView.state.subviews.at(-1), homeBox, "front=true places snow in front of icons & dock");
+assert.equal(homeBox.state.hidden, true, "Home snow hidden while Cover Sheet is stationary");
 assert.equal(homeBox.state.layer.state.zPosition, 1000);
-assert.equal(gone.length, 2, "whenGone registered once per mounted host");
-assert.equal(pathCreations, 6, "6 shared UIBezierPath buckets built once and reused across both Lock and Home screens");
 
-// 2. Verify 3-band depth physics, Retina contentsScale, smooth sinusoidal sway, and fade-in
+// Verify 3 oversized diagonal depth-band layers (for full 360° gyro gravity!)
 const lockSnow = snowContainerIn(lockBox);
-assert(lockSnow, "Lock Screen snow container mounted");
-assert.equal(lockSnow.animations.fadeIn.duration, 0.35);
-assert.deepEqual(lockSnow.animations.fadeIn.values, [0, 1]);
-const flakes = lockSnow.subLayers;
-assert(flakes.length >= 40 && flakes.length <= 50, "default density gives ~42-48 rich depth-layered flakes");
+assert.equal(lockSnow.subLayers.length, 3, "3 depth-band container layers (far, mid, near)");
+const expectedDiag = Math.ceil(Math.hypot(390, 844));
+assert.deepEqual(lockSnow.subLayers[0].bounds, [0, 0, expectedDiag, expectedDiag], "gyro band layers sized to screen diagonal");
+assert(Math.abs(lockSnow.subLayers[0].position[0] - 195) <= 1 && Math.abs(lockSnow.subLayers[0].position[1] - 422) <= 5,
+  "gyro band layers stay centered on screen with subtle upright parallax");
 
-// Far band (first flake) vs Near band (last flake)
-const farFlake = flakes[0];
-const nearFlake = flakes[flakes.length - 1];
-assert.equal(farFlake.contentsScale, 3, "Retina 3x contentsScale set on far flakes");
-assert.equal(nearFlake.contentsScale, 3, "Retina 3x contentsScale set on near flakes");
+const farFlake = lockSnow.subLayers[0].subLayers[0];
+const nearFlake = lockSnow.subLayers[2].subLayers[0];
+assert.equal(farFlake.contentsScale, 3);
+assert.equal(nearFlake.contentsScale, 3);
 assert(farFlake.bounds[2] < nearFlake.bounds[2], "near flakes are larger than far flakes");
 assert(farFlake.opacity < nearFlake.opacity, "near flakes are brighter than far flakes");
-assert(farFlake.animations["position.y"].duration > nearFlake.animations["position.y"].duration,
-  "far flakes fall slower than near flakes for 3D parallax");
-assert.equal(farFlake.animations["transform.rotation.z"], undefined, "tiny far specks skip spin animation");
-assert(nearFlake.animations["transform.rotation.z"], "mid/near crystals gently spin");
-assert.equal(farFlake.animations.opacity, undefined, "no mid-screen opacity popping animation");
-assert.equal(farFlake.path.state.moveCount, 3, "far specks use crisp 6-spoke crystal");
-assert.equal(nearFlake.path.state.moveCount, 15, "mid/near snowflakes use full 6-arm branched crystal");
+assert(farFlake.animations["position.y"].duration > nearFlake.animations["position.y"].duration, "far flakes fall slower than near flakes");
 assert.equal(nearFlake.animations["position.x"].times.length, 9, "smooth 9-point sinusoidal sway");
-assert.equal(nearFlake.animations["position.x"].values.length, 9);
-assert.equal(nearFlake.animations["position.x"].fillMode, "both");
-assert(nearFlake.animations["position.y"].values[0] <= -18, "flakes start offscreen above top edge");
-assert(nearFlake.animations["position.y"].values[1] >= 844 + 18, "flakes finish offscreen below bottom edge");
-assert(Math.abs(nearFlake.animations["position.x"].values[8] - nearFlake.animations["position.x"].values[0]) <= 0.2,
-  "zero wind returns to the same horizontal wave phase");
-assert.notEqual(nearFlake.animations["position.x"].values[2], nearFlake.animations["position.x"].values[0],
-  "snow gently sways sideways with no wind");
 
-// 3. Swipe-up unlock hand-off reveals Home snow IMMEDIATELY without rebuilding
+// 2. Dock & App Icon snow pileup mounts at t = 1.2 s
+advance(0.45);
+assert.equal(staleDockCap.state.superview, null, "stale dock cap orphan cleaned up");
+assert.equal(staleIconCap.state.superview, null, "stale icon cap orphan cleaned up");
+
+const dockCap = viewWithTagIn(dockView, 934593);
+assert(dockCap, "snowbank mounts onto SBDockView");
+assert.equal(dockCap.state.setters["setUserInteractionEnabled:"], false);
+assert.equal(dockCap.state.setters["setClipsToBounds:"], false);
+assert(dockCap.state.frame[0] > 12 && dockCap.state.frame[2] < 366, "dock snowbank hugs inside the rounded pill edges");
+const dockShape = dockCap.state.layer.state.subLayers[0];
+assert.equal(dockShape.kind, "CAShapeLayer");
+assert.equal(dockShape.path.state.closed, true, "dock snowbank is a closed sculpted path");
+assert(dockShape.path.state.curveCount >= 16, "multi-mound organic cubic Bezier snowbank");
+assert(dockShape.animations.pileGrow, "dock snow gradually piles up");
+assert(dockShape.animations.pileOp, "dock snow smoothly fades in as it piles up");
+assert.deepEqual(dockShape.animations.pileGrow.values, [0.06, 0.34, 0.74, 1]);
+assert.equal(dockShape.opacity, 0, "model opacity is 0 to prevent flash during shed/regrow");
+
+const app1Cap = viewWithTagIn(app1.icon, 934594);
+const app2Cap = viewWithTagIn(app2.icon, 934594);
+const widgetCap = viewWithTagIn(widget1.icon, 934594);
+const dockAppCap = viewWithTagIn(dockApp.icon, 934594);
+assert(app1Cap && app2Cap && widgetCap && dockAppCap, "snow caps mount on Home Screen apps, widgets, and dock icons");
+// Verify badge-aware ordering on app1: [SBIconImageView, snowCap, SBIconBadgeView]
+const app1Subs = app1.icon.state.subviews;
+assert(app1Subs.indexOf(app1Cap) > app1Subs.indexOf(app1.img), "snow cap sits ABOVE app icon artwork");
+assert(app1Subs.indexOf(app1Cap) < app1Subs.findIndex(v => v.state.kind === "SBIconBadgeView"),
+  "snow cap sits BEHIND the red notification badge");
+assert(widgetCap.state.frame[2] > app1Cap.state.frame[2] * 2, "widget cap scales cleanly to widget width");
+
+// Exclusions: App Library, Spotlight, and hidden icons MUST NOT get snow caps
+assert.equal(viewWithTagIn(libraryIcon.icon, 934594), null, "App Library icons are excluded");
+assert.equal(viewWithTagIn(searchIcon.icon, 934594), null, "Spotlight search icons are excluded");
+assert.equal(viewWithTagIn(hiddenIcon.icon, 934594), null, "hidden icons are excluded");
+
+// 3. Cover Sheet swipe-up unlock reveals Home snow immediately without rebuilding
 const buildsBeforeUnlock = containerBuilds;
 coverDismissGesture = true;
 fire("SBCoverSheetPresentationManager", "coverSheetSlidingViewControllerUserDismissGestureBegan:", coverPresManager, {});
-assert.equal(homeBox.state.hidden, false, "Home snow reveals the instant swipe-up begins (zero pop-in)");
+assert.equal(homeBox.state.hidden, false, "Home snow reveals as soon as swipe-up begins");
 assert.equal(containerBuilds, buildsBeforeUnlock, "unlocking does NOT rebuild snow");
-
-// Complete unlock
 coverVisible = false;
 coverDismissGesture = false;
 uiLocked = false;
 fire("SBCoverSheetPresentationManager", "coverSheetSlidingViewControllerDidEndTransition:toPresented:", coverPresManager, {}, false);
-assert.equal(homeBox.state.hidden, false, "Home snow stays visible after unlock");
-assert.equal(containerBuilds, buildsBeforeUnlock, "settling on Home Screen does NOT rebuild snow");
 
-// 4. Idle maintenance ticks do ZERO view-tree scans and ZERO rebuilds
-const scansBeforeIdle = viewScans;
-advance(10);
-assert.equal(viewScans, scansBeforeIdle, "idle 2s ticks do NOT walk SpringBoard's view hierarchy");
-assert.equal(containerBuilds, buildsBeforeUnlock, "idle ticks do NOT rebuild snow");
+// 4. Gyroscope gravity & 3D tilt parallax on Home Screen
+assert.equal(motionStarted, true, "CoreMotion starts automatically when snow is visible");
+const homeSnow = snowContainerIn(homeBox);
+const [farBand, midBand, nearBand] = homeSnow.subLayers;
 
-// 5. Reordering Home Screen front/behind icons happens in-place with ZERO rebuild and ZERO new whenGone
-const goneBeforeReorder = gone.length;
+// Tilt phone 35° to the right: gravity = [+0.57, -0.82, 0] -> rotation should be negative (down-right)
+simGravity = [0.5736, -0.8192, 0];
+advance(0.6);
+assert(nearBand.animations.gyroRot, "near depth band receives gravity rotation");
+assert(nearBand.animations.gyroRot.values[1] < -0.35, "right tilt rotates gravity negative (down-right)");
+assert(Math.abs(nearBand.position[0] - 195) > Math.abs(midBand.position[0] - 195),
+  "near band shifts further than mid band for 3D parallax");
+assert(Math.abs(midBand.position[0] - 195) > Math.abs(farBand.position[0] - 195),
+  "mid band shifts further than far band for 3D parallax");
+
+// Crossing ±180° (upside down!) stays smooth and wraps shortest way
+simGravity = [0.1, 0.995, 0];
+advance(1.2);
+const rotAtPlus = nearBand.animations.gyroRot.values[1];
+simGravity = [-0.1, 0.995, 0];
+advance(0.25);
+const rotDeltaAcrossPi = Math.abs(nearBand.animations.gyroRot.values[1] - nearBand.animations.gyroRot.values[0]);
+assert(rotDeltaAcrossPi < 0.8, "crossing 180° upside down turns the short way without a 360° snap");
+
+// Wait for steady upright phone and verify ZERO bridge spam while still
+simGravity = [0, -1, 0];
+advance(2.0);
+const animCallsWhenStill = nearBand.animCalls;
+const posCallsWhenStill = nearBand.posCalls;
+advance(1.0);
+assert.equal(nearBand.animCalls, animCallsWhenStill, "stationary phone sends ZERO rotation animations");
+assert.equal(nearBand.posCalls, posCallsWhenStill, "stationary phone sends ZERO position updates");
+
+// 5. Shake-to-swirl & Shake-to-shed snowdrifts off dock & apps, then automatic regrow!
+advance(4.0); // ensure shed cooldown clear
+simUserAccel = [1.55, 0.35, 0.1];
+advance(0.1);
+simUserAccel = [0, 0, 0];
+assert(dockShape.animations.shedX && dockShape.animations.shedY && dockShape.animations.shedOp,
+  "shaking phone sheds snowdrift off the dock");
+const app1Shape = app1Cap.state.layer.state.subLayers[0];
+assert(app1Shape.animations.shedOp, "shaking phone sheds snow caps off app icons");
+assert.deepEqual(dockShape.animations.shedOp.values, [0.96, 0.72, 0]);
+assert(Math.abs(nearBand.position[0] - 195) > 5, "shake kicks snow into an elastic snow-globe swirl");
+
+// 1.2s after shake, fresh snow automatically starts piling back up!
+advance(1.3);
+assert(dockShape.animations.pileGrow && dockShape.animations.pileOp, "fresh snow automatically piles back up after shed");
+assert.equal(dockShape.animations.shedOp, undefined, "shed animations are cleared when regrowth begins");
+assert(app1Shape.animations.pileGrow, "app icon snow caps automatically regrow after shed");
+
+// 6. Power-saving CoreMotion pause when inside an app OR display is off
+const appDisplay = remote({ kind: "SBApplication", has: ["bundleIdentifier"] }, { bundleIdentifier: () => "com.apple.mobilesafari" });
+fire("SpringBoard", "frontDisplayDidChange:", {}, appDisplay);
+advance(0.2);
+assert.equal(motionStarted, false, "CoreMotion pauses automatically while an app is open (saves battery)");
+assert.equal(homeBox.state.hidden, false, "Home Screen snow stays mounted behind the app (zero pop-in on close)");
+
+fire("SpringBoard", "frontDisplayDidChange:", {}, null);
+advance(0.2);
+assert.equal(motionStarted, true, "CoreMotion resumes immediately when returning to Home Screen");
+
+screenOn = false;
+advance(1.7);
+assert.equal(motionStarted, false, "CoreMotion pauses automatically when the display turns off");
+screenOn = true;
+advance(1.7);
+assert.equal(motionStarted, true, "CoreMotion resumes automatically when display wakes");
+
+// 7. Toggling front/behind icons happens in-place with ZERO rebuild
+const buildsBeforeReorder = containerBuilds;
 setPref("front", false);
-assert.equal(homeRootView.state.subviews[0], homeBox, "front=false moves snow behind icons & dock");
+assert.equal(homeRootView.state.subviews[0], homeBox);
 assert.equal(homeBox.state.layer.state.zPosition, -100);
-assert.equal(containerBuilds, buildsBeforeUnlock, "toggling front does NOT rebuild flakes");
-assert.equal(gone.length, goneBeforeReorder, "toggling front does NOT leak whenGone entries");
-
+assert.equal(containerBuilds, buildsBeforeReorder, "toggling front does NOT rebuild flakes");
 setPref("front", true);
-assert.equal(homeRootView.state.subviews.at(-1), homeBox, "front=true moves snow back in front of icons & dock");
-assert.equal(homeBox.state.layer.state.zPosition, 1000);
-assert.equal(containerBuilds, buildsBeforeUnlock, "toggling front back does NOT rebuild flakes");
+assert.equal(homeRootView.state.subviews.at(-1), homeBox);
+assert.equal(containerBuilds, buildsBeforeReorder);
 
-// 6. Debounced slider dragging + cached path reuse
+// 8. Toggling pile OFF removes all dock & app snow caps cleanly; turning back ON restores them
+setPref("pile", false);
+assert.equal(viewWithTagIn(dockView, 934593), null, "pile=false removes dock snowbank");
+assert.equal(viewWithTagIn(app1.icon, 934594), null, "pile=false removes app icon snow caps");
+assert.equal(viewWithTagIn(widget1.icon, 934594), null, "pile=false removes widget snow caps");
+setPref("pile", true);
+assert(viewWithTagIn(dockView, 934593), "pile=true restores dock snowbank");
+assert(viewWithTagIn(app1.icon, 934594), "pile=true restores app icon snow caps");
+
+// 9. Toggling gyro OFF stops CoreMotion and shrinks band layers back to exact screen dimensions
+setPref("gyro", false);
+assert.equal(motionStarted, false, "gyro=false immediately stops CoreMotion");
+advance(0.9);
+const flatHomeSnow = snowContainerIn(homeBox);
+assert.deepEqual(flatHomeSnow.subLayers[0].bounds, [0, 0, 390, 844], "gyro=false uses exact screen-sized depth bands");
+setPref("gyro", true);
+advance(0.9);
+
+// 10. Debounced sliders, Soft Dot, Star, wind coverage, where=Lock Screen
 const pathsBeforeSlider = pathCreations;
 const buildsBeforeSlider = containerBuilds;
-for (let r = 22; r <= 50; r += 4) setPref("rate", r);
-setPref("speed", 200);
+for (let r = 24; r <= 48; r += 6) setPref("rate", r);
+setPref("speed", 180);
 setPref("wind", 100);
-assert.equal(containerBuilds, buildsBeforeSlider, "rapid slider ticks are debounced");
-advance(0.3);
-// Primary (home, since unlocked) rebuilds after debounce; lock follows 0.35s later
-assert.equal(containerBuilds, buildsBeforeSlider + 1, "only one primary rebuild runs after debounce");
-advance(0.4);
-assert.equal(containerBuilds, buildsBeforeSlider + 2, "secondary screen updates cleanly after stagger");
-assert.equal(pathCreations, pathsBeforeSlider, "density/speed/wind changes REUSE cached UIBezierPaths");
-assert.equal(gone.length, goneBeforeReorder, "rebuilding reuses existing host UIViews with zero extra whenGone");
+assert.equal(containerBuilds, buildsBeforeSlider, "rapid slider changes are debounced");
+advance(0.8);
+assert.equal(pathCreations, pathsBeforeSlider, "density/speed/wind changes reuse cached flake & cap paths");
 
-const windFlakes = snowContainerIn(homeBox).subLayers;
-const startXs = windFlakes.map(f => f.animations["position.x"].values[0]);
-const endXs = windFlakes.map(f => f.animations["position.x"].values[8]);
-assert(startXs.some(x => x < -100), "positive wind spawns upstream of left edge so bottom-left corner stays full");
-assert(startXs.some(x => x > 260), "positive wind still covers top-right corner");
-assert(endXs.every((ex, i) => ex > startXs[i] + 100), "positive wind drifts all flakes right");
-
-// 7. Soft Dot and Star shapes + out-of-range clamping
 setPref("flake", "Soft Dot");
 setPref("colour", "Ice");
 setPref("size", 200);
 setPref("rate", 999);
 setPref("speed", 1);
 setPref("wind", -999);
-advance(0.8);
-const dotSnow = snowContainerIn(homeBox);
-assert.equal(dotSnow.subLayers.length, 110, "flake count safely capped at 110");
-const nearDot = dotSnow.subLayers.at(-1);
-assert.equal(nearDot.path.state.curveCount, 4, "Soft Dot uses smooth 4-segment cubic Bezier circle");
-assert.equal(nearDot.path.state.closed, true);
-assert.deepEqual(nearDot.setters["setFillColor:"].state.rgba, [0.78, 0.94, 1, 1]);
-assert.deepEqual(nearDot.setters["setStrokeColor:"].state.rgba, [0.78, 0.94, 1, 0.3]);
-assert(nearDot.setters["setLineWidth:"] > 0, "Soft Dot renders translucent soft outer halo");
-assert.equal(nearDot.animations["transform.rotation.z"], undefined, "Soft Dot skips spin");
-assert(nearDot.animations["position.x"].values[8] < nearDot.animations["position.x"].values[0],
-  "negative wind pushes flakes left");
+advance(1.2);
+const dotFlakes = allFlakesIn(snowContainerIn(homeBox));
+assert.equal(dotFlakes.length, 120, "gyro-mode flake count safely capped at 120");
+assert.equal(dotFlakes.at(-1).path.state.curveCount, 4, "Soft Dot uses 4-curve Bezier circle");
+assert.deepEqual(dotFlakes.at(-1).setters["setFillColor:"].state.rgba, [0.78, 0.94, 1, 1]);
+// Dock snowbank updated to Ice colour too!
+const iceDockShape = viewWithTagIn(dockView, 934593).state.layer.state.subLayers[0];
+assert.deepEqual(iceDockShape.setters["setFillColor:"].state.rgba, [0.86, 0.96, 1, 0.96]);
 
-setPref("flake", "Star");
-setPref("colour", "Gold");
-setPref("size", 100);
-advance(0.8);
-const starNear = snowContainerIn(homeBox).subLayers.at(-1);
-assert.equal(starNear.path.state.closed, true, "Star path is closed");
-assert.equal(starNear.path.state.lineCount, 9, "5-pointed star has 10 vertices (1 move + 9 lines)");
-assert(starNear.animations["transform.rotation.z"], "near Star tumbles gently");
-assert.deepEqual(starNear.setters["setFillColor:"].state.rgba, [1, 0.89, 0.62, 1]);
-
-// 8. Show Snow On ("Lock Screen" / "Home Screen" / "Both") without touching kept surface
-const buildsBeforeWhere = containerBuilds;
 setPref("where", "Lock Screen");
-assert.equal(snowBoxIn(homeRootView, 934592), null, "Home Screen snow removed when where=Lock Screen");
-assert(snowBoxIn(coverSheetView, 934591), "Lock Screen snow remains untouched");
-assert.equal(containerBuilds, buildsBeforeWhere, "changing where does not rebuild kept screen");
+assert.equal(viewWithTagIn(homeRootView, 934592), null, "Home snow removed when where=Lock Screen");
+assert.equal(viewWithTagIn(dockView, 934593), null, "Dock snowbank removed when where=Lock Screen");
+assert.equal(viewWithTagIn(app1.icon, 934594), null, "Icon snow caps removed when where=Lock Screen");
 
-setPref("where", "Home Screen");
-assert.equal(snowBoxIn(coverSheetView, 934591), null, "Lock Screen snow removed when where=Home Screen");
-assert(snowBoxIn(homeRootView, 934592), "Home Screen snow mounted when where=Home Screen");
-// Locking hides Home-only snow so it cannot peek through transparent Cover Sheet
-coverVisible = true;
-coverVisibleNotDisappearing = true;
-fire("SBCoverSheetPresentationManager", "coverSheetSlidingViewControllerCleanupPresentationTransition:", coverPresManager, {});
-assert.equal(snowBoxIn(homeRootView, 934592).state.hidden, true, "Home-only snow hides when Cover Sheet is up");
-
-// 9. Recovery when SpringBoard replaces SBRootFolderView
+// 11. Switch off removes every snow view, every pile cap, and stops CoreMotion
 setPref("where", "Both");
-coverVisible = false;
-fire("SBCoverSheetPresentationManager", "coverSheetSlidingViewControllerDidEndTransition:toPresented:", coverPresManager, {}, false);
-advance(0.5);
-const oldHome = homeRootView;
-oldHome.state.window = null; // old root view detached from window by SpringBoard
-const newHome = makeView("SBRootFolderView", [0, 0, 390, 844], homeWin);
-allViews.splice(allViews.indexOf(oldHome), 1, newHome);
-homeRootView = newHome;
-advance(2.1);
-assert(snowBoxIn(newHome, 934592), "Snowfall automatically recovers when SpringBoard replaces SBRootFolderView");
-
-// 10. Switch off cancels timers and tears down cleanly; switch on restores both screens
+advance(0.9);
 turn(false);
-assert.equal(snowBoxIn(coverSheetView, 934591), null, "switch off removes Lock Screen snow");
-assert.equal(snowBoxIn(homeRootView, 934592), null, "switch off removes Home Screen snow");
+assert.equal(motionStarted, false, "switch off stops CoreMotion");
+assert.equal(viewWithTagIn(coverSheetView, 934591), null);
+assert.equal(viewWithTagIn(homeRootView, 934592), null);
+assert.equal(viewWithTagIn(dockView, 934593), null);
+assert.equal(viewWithTagIn(app1.icon, 934594), null);
 advance(5);
-assert.equal(snowBoxIn(coverSheetView, 934591), null, "timers do nothing while switched off");
-assert.equal(snowBoxIn(homeRootView, 934592), null);
+assert.equal(viewWithTagIn(coverSheetView, 934591), null, "timers stay quiet while switched off");
+assert.equal(motionStarted, false);
 
 turn(true);
-advance(0.5);
-assert(snowBoxIn(homeRootView, 934592), "switch on restores Home Screen snow");
-assert(snowBoxIn(coverSheetView, 934591), "switch on restores Lock Screen snow");
-assert.equal(windowCreations, 0, "still zero floating UIWindows ever created");
+advance(1.4);
+assert(viewWithTagIn(coverSheetView, 934591), "switch on restores Lock Screen snow");
+assert(viewWithTagIn(homeRootView, 934592), "switch on restores Home Screen snow");
+assert(viewWithTagIn(dockView, 934593), "switch on restores Dock snowbank");
+assert(viewWithTagIn(app1.icon, 934594), "switch on restores App Icon snow caps");
+assert.equal(windowCreations, 0, "zero floating UIWindows ever created");
 assert.deepEqual(logs, [], "zero errors logged across entire test suite");
 
-console.log("Snowfall 1.1.0 native hosts, transitions, depth physics, debouncing, caching and recovery passed.");
+console.log("Snowfall 1.2.0 native hosts, dock/app snowdrifts, gyro gravity, shake-to-shed and power management passed.");

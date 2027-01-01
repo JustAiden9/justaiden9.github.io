@@ -116,7 +116,14 @@ const notes = {
   'io.github.justaiden9.bloom': {
     short: 'Light up the camera cutout when a notification arrives.',
     setup: 'Disable Bloom 1.0 before installing. Choose an animation and color in Bloom settings, then flip the test switch to see it.',
-    preview: 'bloom.html'
+    preview: 'bloom.html',
+    previewLabel: 'Preview animations →'
+  },
+  'io.github.justaiden9.cove': {
+    short: 'A fluid, pure-OLED Dynamic Notch built natively for notched iPhones.',
+    setup: 'Install Cove, keep Stay without jinsb enabled for full touch and gesture interactivity, then tap Inject. Flip Preview Cove in settings to test every mode.',
+    preview: 'cove.html',
+    previewLabel: 'Try interactive preview →'
   },
   'io.github.justaiden9.drift': {
     short: 'Set live wallpapers on your Lock Screen and Home Screen.',
@@ -127,8 +134,8 @@ const notes = {
     setup: 'Requires Drift. Enable both tweaks, then choose an unlock clip, a lock clip or both in the Drift app’s Apply sheet.'
   },
   'io.github.justaiden9.snowfall': {
-    short: 'Let snow fall on your Lock Screen and Home Screen.',
-    setup: 'Enable Snowfall, then adjust speed, wind, flake size, density and more in its settings.'
+    short: 'Depth-layered snow on your Lock Screen and Home Screen with dock/app snowdrifts and gyro gravity.',
+    setup: 'Enable Snowfall, then tilt your iPhone to steer snowfall with gravity or shake to swirl the snow and shed snowdrifts off your apps and dock.'
   }
 };
 
@@ -143,7 +150,7 @@ function row(pkg) {
   if (note?.preview) {
     const link = document.createElement('a');
     link.href = note.preview;
-    link.textContent = 'Preview animations →';
+    link.textContent = note.previewLabel || 'Preview →';
     item.querySelector('.info').append(link);
   }
   return item;

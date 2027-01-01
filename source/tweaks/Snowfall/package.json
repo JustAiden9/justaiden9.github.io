@@ -1,10 +1,10 @@
 {
   "id": "io.github.justaiden9.snowfall",
   "name": "Snowfall",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Aiden",
   "section": "Lock Screen",
-  "description": "Depth-layered snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
+  "description": "Depth-layered snow on the Lock Screen and Home Screen with snow piling up on the Dock and apps, plus gyroscope gravity and shake-to-swirl.",
   "prefs": [
     {
       "key": "where",
@@ -70,8 +70,20 @@
       "default": true
     },
     {
+      "key": "pile",
+      "title": "Pile up on dock & apps",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "gyro",
+      "title": "Gyroscope gravity & tilt",
+      "kind": "switch",
+      "default": true
+    },
+    {
       "kind": "note",
-      "title": "Snow mounts natively on the Lock Screen and Home Screen so it never shows over apps. Turn off In front of icons to put Home Screen snow behind your icons and dock. Keep jinsb injected in the background."
+      "title": "Snow mounts natively on the Lock Screen and Home Screen so it never shows over apps. Tilt your iPhone to redirect snowfall with gravity, or shake to swirl the snow and shed snowdrifts off your apps and dock. Keep jinsb injected in the background."
     }
   ]
 }

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <defs>
+    <linearGradient id="tile" x1=".15" y1="0" x2=".85" y2="1">
+      <stop stop-color="#35405c"/>
+      <stop offset=".48" stop-color="#151926"/>
+      <stop offset="1" stop-color="#07080d"/>
+    </linearGradient>
+    <linearGradient id="screen" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#69b8ff" stop-opacity=".46"/>
+      <stop offset=".5" stop-color="#4e6dff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#121626" stop-opacity=".08"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".14"/>
+      <stop offset="1" stop-color="white" stop-opacity=".58"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#63f0ff"/>
+      <stop offset="1" stop-color="#6c8eff"/>
+    </linearGradient>
+    <clipPath id="inner">
+      <rect x="13" y="13" width="102" height="102" rx="22"/>
+    </clipPath>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#tile)"/>
+  <g clip-path="url(#inner)">
+    <rect x="13" y="13" width="102" height="102" rx="22" fill="url(#screen)"/>
+    <!-- Top-anchored OLED Cove silhouette seamlessly fused to top bezel -->
+    <path d="M27 12 C32 12 34 15 34 21 L34 50 C34 64 44 74 58 74 L70 74 C84 74 94 64 94 50 L94 21 C94 15 96 12 101 12 Z" fill="#000"/>
+    <path d="M34.8 21 L34.8 50 C34.8 63.4 44.4 73.2 58 73.2 L70 73.2 C83.6 73.2 93.2 63.4 93.2 50 L93.2 21" fill="none" stroke="url(#rim)" stroke-width="1.6" stroke-linecap="round"/>
+    <!-- Hardware notch speaker / lens hint -->
+    <rect x="52" y="24" width="24" height="4.5" rx="2.25" fill="white" fill-opacity=".22"/>
+    <circle cx="83.5" cy="26.2" r="3" fill="#23304d"/>
+    <!-- Compact live activity waveform inside Cove -->
+    <circle cx="48.5" cy="52" r="6.5" fill="white" fill-opacity=".18"/>
+    <circle cx="48.5" cy="52" r="3.2" fill="url(#wave)"/>
+    <g fill="url(#wave)">
+      <rect x="64" y="48" width="3.5" height="9" rx="1.75"/>
+      <rect x="70.5" y="43" width="3.5" height="18" rx="1.75"/>
+      <rect x="77" y="46" width="3.5" height="12" rx="1.75"/>
+      <rect x="83.5" y="49.5" width="3.5" height="6" rx="1.75"/>
+    </g>
+  </g>
+  <rect x="13" y="13" width="102" height="102" rx="22" fill="none" stroke="white" stroke-opacity=".24" stroke-width="2.5"/>
+</svg>

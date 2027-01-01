@@ -1,0 +1,137 @@
+{
+  "id": "io.github.justaiden9.cove",
+  "name": "Cove",
+  "version": "1.0.0",
+  "author": "Aiden",
+  "section": "System",
+  "only": "bar",
+  "description": "A fluid, OLED Dynamic Notch experience designed for notched iPhones: Now Playing, Notifications, System HUDs, Flashlight controls and a Quick Shelf.",
+  "prefs": [
+    {
+      "key": "previewMode",
+      "title": "Preview demo",
+      "kind": "choice",
+      "options": [
+        "Now Playing",
+        "Notification",
+        "Charging",
+        "Silent Mode",
+        "AirPods",
+        "Quick Shelf",
+        "Flashlight"
+      ],
+      "default": "Now Playing"
+    },
+    {
+      "key": "preview",
+      "title": "Flip to preview Cove",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "notchStyle",
+      "title": "Notch profile",
+      "kind": "choice",
+      "options": ["Auto", "Narrow (iPhone 13/14)", "Wide (iPhone X-12)"],
+      "default": "Auto"
+    },
+    {
+      "key": "feel",
+      "title": "Spring feel",
+      "kind": "choice",
+      "options": ["Fluid", "Snappy", "Calm"],
+      "default": "Fluid"
+    },
+    {
+      "key": "media",
+      "title": "Now Playing",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "notifications",
+      "title": "Notch notifications",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "suppressBanner",
+      "title": "Replace stock banner while unlocked",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "lockPreview",
+      "title": "Show notification text while locked",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "key": "bannerSeconds",
+      "title": "Notification duration (s)",
+      "kind": "slider",
+      "min": 2,
+      "max": 8,
+      "step": 0.5,
+      "default": 4.5
+    },
+    {
+      "key": "systemHuds",
+      "title": "System HUDs (Charging, Silent, AirPods, Unlock)",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "flashlight",
+      "title": "Flashlight live indicator",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "idleShelf",
+      "title": "Tap idle notch for Quick Shelf",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "haptics",
+      "title": "Haptic feedback",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "hideLandscape",
+      "title": "Hide in landscape",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "widthAdjust",
+      "title": "Notch width fine-tune (pt)",
+      "kind": "slider",
+      "min": -20,
+      "max": 20,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "dropAdjust",
+      "title": "Compact drop fine-tune (pt)",
+      "kind": "slider",
+      "min": -6,
+      "max": 10,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "debug",
+      "title": "Log Cove events",
+      "kind": "switch",
+      "default": false
+    },
+    {
+      "kind": "note",
+      "title": "Designed natively for notched iPhones (iPhone X through 14). Keep Stay without jinsb enabled for full touch and gesture interactivity. Flip Preview Cove to test each mode immediately."
+    }
+  ]
+}

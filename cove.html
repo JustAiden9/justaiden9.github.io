@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cove for jinsb · Aiden</title>
+<link rel="icon" href="icons/io.github.justaiden9.cove.png">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{
+  margin:0;
+  background:radial-gradient(ellipse at 72% 38%,#142138,transparent 52%),#06070b;
+  color:#f5f7fc;
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",system-ui,sans-serif;
+  min-height:100svh;
+  display:grid;
+  align-items:center;
+}
+main{
+  width:min(1020px,92%);
+  margin:40px auto;
+  display:grid;
+  grid-template-columns:1.05fr 1fr;
+  align-items:center;
+  gap:56px;
+}
+small{color:#84c5ff;font-weight:600;letter-spacing:.12em;text-transform:uppercase;font-size:12px}
+small a{color:inherit;text-decoration:none}
+small a:hover{text-decoration:underline}
+h1{font-size:clamp(68px,9vw,116px);line-height:.98;letter-spacing:-.07em;margin:12px 0 18px;font-weight:700}
+.lead{font-size:20px;line-height:1.45;max-width:410px;margin:0 0 26px;color:#b2bfd4}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:20px}
+button{
+  cursor:pointer;
+  color:inherit;
+  font:inherit;
+  background:none;
+  border:0;
+  border-radius:999px;
+  padding:9px 15px;
+  transition:transform 110ms ease-out,background-color 140ms ease;
+  -webkit-tap-highlight-color:transparent;
+}
+button:active{transform:scale(.96)}
+#copy{
+  color:#051120;
+  background:#f2f6ff;
+  font-weight:650;
+  padding:12px 22px;
+  font-size:15px;
+}
+#copy:hover{background:#fff}
+aside{font-size:14px;color:#98a6bd;margin:14px 0 20px;max-width:430px;line-height:1.55}
+aside a{color:#a8cdf8;text-underline-offset:4px}
+footer{font-size:14px;color:#8795ab}
+footer a{color:#9ec2ee;text-underline-offset:4px}
+
+.stage{display:flex;flex-direction:column;align-items:center;gap:18px}
+.phone-wrap{
+  position:relative;
+  width:min(340px,100%);
+  aspect-ratio:390/844;
+  border-radius:50px;
+  padding:10px;
+  background:linear-gradient(155deg,#3b4252,#161922 50%,#282e3b);
+  box-shadow:0 0 0 1px rgba(255,255,255,.12),0 28px 80px rgba(0,0,0,.72);
+}
+.screen{
+  position:relative;
+  width:100%;
+  height:100%;
+  border-radius:41px;
+  overflow:hidden;
+  background:
+    radial-gradient(circle at 22% 24%,rgba(84,142,255,.55),transparent 52%),
+    radial-gradient(circle at 82% 68%,rgba(148,79,255,.45),transparent 55%),
+    radial-gradient(circle at 50% 95%,rgba(22,196,178,.32),transparent 46%),
+    linear-gradient(175deg,#111a34 0%,#0b1022 52%,#090b14 100%);
+  user-select:none;
+  -webkit-user-select:none;
+}
+/* Status bar (proves compact Cove leaves clock + battery 100% visible) */
+.statusbar{
+  position:absolute;
+  top:0;left:0;right:0;
+  height:42px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:4px 24px 0;
+  font-size:13px;
+  font-weight:600;
+  letter-spacing:-.02em;
+  color:rgba(255,255,255,.95);
+  pointer-events:none;
+  z-index:2;
+}
+.sb-right{display:flex;align-items:center;gap:5px}
+.sb-bat{
+  width:21px;height:10px;
+  border:1.3px solid rgba(255,255,255,.85);
+  border-radius:3px;padding:1.2px;position:relative;
+}
+.sb-bat::after{
+  content:"";position:absolute;right:-3px;top:2.2px;
+  width:1.6px;height:4px;border-radius:0 1px 1px 0;background:rgba(255,255,255,.75);
+}
+.sb-bat i{display:block;width:78%;height:100%;border-radius:1.4px;background:#fff}
+
+/* Mock Home Screen clock + app grid behind Cove */
+.home-ui{
+  position:absolute;inset:0;
+  padding:74px 22px 24px;
+  display:flex;flex-direction:column;
+  pointer-events:none;
+  z-index:1;
+}
+.widget{
+  height:124px;border-radius:22px;
+  background:rgba(255,255,255,.10);
+  backdrop-filter:blur(18px);
+  border:1px solid rgba(255,255,255,.12);
+  padding:16px 18px;
+  display:flex;flex-direction:column;justify-content:space-between;
+  margin-bottom:20px;
+}
+.widget .w-loc{font-size:12px;font-weight:600;color:rgba(255,255,255,.72)}
+.widget .w-temp{font-size:40px;font-weight:300;letter-spacing:-.04em;line-height:1}
+.widget .w-sub{font-size:11.5px;color:rgba(255,255,255,.64)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 16px}
+.app-icon{
+  aspect-ratio:1;border-radius:14px;
+  background:rgba(255,255,255,.14);
+  border:1px solid rgba(255,255,255,.1);
+}
+.app-icon.a1{background:linear-gradient(135deg,#4be26a,#18a642)}
+.app-icon.a2{background:linear-gradient(135deg,#ff5c7c,#e11c48)}
+.app-icon.a3{background:linear-gradient(135deg,#52b6ff,#1d64f2)}
+.app-icon.a4{background:linear-gradient(135deg,#ffb84d,#f97316)}
+.app-icon.a5{background:linear-gradient(135deg,#c084fc,#7c3aed)}
+.app-icon.a6{background:linear-gradient(135deg,#5eead4,#0d9488)}
+.app-icon.a7{background:linear-gradient(135deg,#fb7185,#be123c)}
+.app-icon.a8{background:linear-gradient(135deg,#94a3b8,#475569)}
+.dock{
+  margin-top:auto;
+  height:74px;border-radius:26px;
+  background:rgba(255,255,255,.13);
+  backdrop-filter:blur(22px);
+  border:1px solid rgba(255,255,255,.12);
+  padding:12px;
+  display:grid;grid-template-columns:repeat(4,1fr);gap:14px;
+}
+.home-bar{
+  position:absolute;left:50%;bottom:8px;transform:translateX(-50%);
+  width:112px;height:4px;border-radius:99px;background:rgba(255,255,255,.85);
+}
+
+/* Outside-click dismiss scrim when Cove is expanded */
+#scrim{
+  position:absolute;inset:0;z-index:8;
+  display:none;background:transparent;
+}
+#scrim.open{display:block}
+
+/* Cove SVG silhouette layer (exact shared Bezier path from tweak.js) */
+#cove-svg{
+  position:absolute;top:0;left:0;width:100%;height:100%;
+  pointer-events:none;z-index:10;
+  filter:drop-shadow(0 12px 24px rgba(0,0,0,.55));
+}
+
+/* Interactive clipped Cove content layer */
+#cove-hit{
+  position:absolute;top:0;left:0;
+  z-index:12;
+  cursor:pointer;
+  overflow:hidden;
+  color:#fff;
+  transform-origin:top center;
+}
+#cove-content{
+  position:absolute;inset:0;
+  transition:opacity 180ms ease;
+}
+
+/* Hardware notch sensor overlay (always stays physical OLED black on top) */
+#hw-notch{
+  position:absolute;top:0;left:0;width:100%;height:100%;
+  pointer-events:none;z-index:20;
+}
+
+/* Cove inner widgets */
+.cv-row{display:flex;align-items:center;height:100%}
+.cv-art{
+  border-radius:24%;
+  background:linear-gradient(135deg,#ff3864,#a81d5f 65%,#3b124d);
+  border:1px solid rgba(255,255,255,.16);
+  display:grid;place-items:center;flex:none;
+  box-shadow:0 4px 12px rgba(0,0,0,.35);
+}
+.cv-wave{display:flex;align-items:center;gap:2.5px;height:14px;flex:none}
+.cv-wave span{
+  width:2.5px;border-radius:2px;background:#fa2d48;
+  animation:wave 780ms ease-in-out infinite alternate;
+  transform-origin:center;
+}
+.cv-wave.paused span{animation:none;height:3px !important;opacity:.45}
+.cv-wave span:nth-child(1){height:55%;animation-duration:720ms}
+.cv-wave span:nth-child(2){height:95%;animation-duration:620ms;animation-delay:-180ms}
+.cv-wave span:nth-child(3){height:70%;animation-duration:810ms;animation-delay:-360ms}
+.cv-wave span:nth-child(4){height:100%;animation-duration:670ms;animation-delay:-120ms}
+.cv-wave span:nth-child(5){height:48%;animation-duration:760ms;animation-delay:-280ms}
+@keyframes wave{
+  0%{transform:scaleY(.3)}
+  50%{transform:scaleY(1)}
+  100%{transform:scaleY(.4)}
+}
+@keyframes bellShake{
+  0%,100%{transform:rotate(0deg)}
+  18%{transform:rotate(-18deg)}
+  36%{transform:rotate(16deg)}
+  54%{transform:rotate(-11deg)}
+  72%{transform:rotate(7deg)}
+}
+.bell-shake{animation:bellShake 540ms ease-out}
+
+.cv-btn{
+  border-radius:999px;
+  display:grid;place-items:center;
+  background:rgba(255,255,255,.11);
+  color:#fff;padding:0;
+}
+.cv-btn:hover{background:rgba(255,255,255,.19)}
+.cv-pill{
+  border-radius:999px;font-size:11.5px;font-weight:600;
+  padding:5px 12px;background:rgba(255,255,255,.14);color:#fff;
+}
+.cv-pill:hover{background:rgba(255,255,255,.22)}
+.cv-tile{
+  flex:1;height:52px;border-radius:15px;
+  background:rgba(255,255,255,.09);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  padding:4px;font-size:10px;font-weight:500;color:rgba(255,255,255,.9);
+}
+.cv-tile:hover{background:rgba(255,255,255,.16)}
+.cv-tile.amber{background:rgba(255,194,56,.24);color:#ffca44}
+.cv-tile.red{background:rgba(255,69,58,.24);color:#ff6961}
+.cv-grab{
+  position:absolute;left:50%;bottom:6px;transform:translateX(-50%);
+  width:32px;height:3px;border-radius:99px;background:rgba(255,255,255,.22);
+}
+
+/* Controls panel under the phone */
+.controls{
+  display:flex;flex-wrap:wrap;justify-content:center;gap:7px;
+  max-width:440px;
+}
+.controls button{
+  font-size:13px;font-weight:550;
+  background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.1);
+  color:#d7e1f2;
+  padding:7px 13px;
+}
+.controls button:hover{background:rgba(255,255,255,.13)}
+.controls button[aria-pressed=true]{
+  background:#e8f0ff;color:#081020;border-color:#e8f0ff;
+}
+.tuning{
+  display:flex;flex-wrap:wrap;justify-content:center;gap:14px;
+  font-size:13px;color:#93a2ba;
+}
+select{
+  font:inherit;background:#131824;color:#eef3fc;
+  border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:4px 8px;
+}
+.tip{font-size:12.5px;color:#7e8da6;text-align:center;margin:0}
+
+@media(max-width:800px){
+  main{grid-template-columns:1fr;gap:36px;text-align:center;margin:28px auto}
+  .lead,aside{margin-inline:auto}
+  .cta-row{justify-content:center}
+  .phone-wrap{width:min(300px,86vw)}
+}
+</style>
+<main>
+  <section>
+    <small><a href="./">← All tweaks</a> &nbsp; · &nbsp; jinsb &nbsp; / &nbsp; 1.0.0</small>
+    <h1>Cove</h1>
+    <p class="lead">A fluid, pure-OLED Dynamic Notch built natively for notched iPhones. Morphs seamlessly from the physical bezel without covering the status bar.</p>
+    <div class="cta-row">
+      <button id="copy" type="button">Copy source URL</button>
+    </div>
+    <aside>
+      <a id="url" href="repo.json">https://justaiden9.github.io/</a><br><br>
+      Add this URL in <b>jinsb → Sources</b>, install <b>Cove</b>, keep <b>Stay without jinsb</b> enabled, and tap <b>Inject</b>. Flip <b>Preview Cove</b> in settings to test every mode right on your iPhone.
+    </aside>
+    <footer>
+      <a href="https://github.com/JustAiden9/justaiden9.github.io">Source &amp; notes</a> &nbsp; · &nbsp;
+      <a href="https://github.com/34306/jinsb">Get jinsb</a>
+    </footer>
+  </section>
+
+  <section class="stage" aria-label="Interactive iPhone 14 Cove simulator">
+    <div class="phone-wrap">
+      <div class="screen" id="screen">
+        <div class="statusbar">
+          <span>9:41</span>
+          <span class="sb-right">
+            <span>5G</span>
+            <span class="sb-bat"><i></i></span>
+          </span>
+        </div>
+
+        <div class="home-ui">
+          <div class="widget">
+            <div class="w-loc">Cupertino</div>
+            <div class="w-temp">68°</div>
+            <div class="w-sub">Clear · H:72° L:54°</div>
+          </div>
+          <div class="grid">
+            <div class="app-icon a1"></div><div class="app-icon a2"></div><div class="app-icon a3"></div><div class="app-icon a4"></div>
+            <div class="app-icon a5"></div><div class="app-icon a6"></div><div class="app-icon a7"></div><div class="app-icon a8"></div>
+          </div>
+          <div class="dock">
+            <div class="app-icon a1"></div><div class="app-icon a3"></div><div class="app-icon a2"></div><div class="app-icon a5"></div>
+          </div>
+          <div class="home-bar"></div>
+        </div>
+
+        <div id="scrim"></div>
+
+        <svg id="cove-svg" viewBox="0 0 390 844" preserveAspectRatio="none">
+          <path id="cove-body" fill="#000"/>
+          <path id="cove-rim" fill="none" stroke="#fff" stroke-width="0.9" stroke-linecap="round" opacity="0"/>
+        </svg>
+
+        <div id="cove-hit" role="button" tabindex="0" aria-label="Interactive Cove notch">
+          <div id="cove-content"></div>
+        </div>
+
+        <svg id="hw-notch" viewBox="0 0 390 844" preserveAspectRatio="none">
+          <path id="hw-cutout" fill="#000"/>
+          <rect x="171" y="6" width="48" height="4.5" rx="2.25" fill="#171920"/>
+          <circle cx="235" cy="17" r="5" fill="#0c1220"/>
+          <circle cx="235" cy="17" r="2.2" fill="#192844"/>
+        </svg>
+      </div>
+    </div>
+
+    <p class="tip">Tip: tap the notch directly on the phone to open, expand, or control Cove.</p>
+
+    <div class="controls" id="demos" aria-label="Trigger Cove states">
+      <button type="button" data-demo="media">Now Playing</button>
+      <button type="button" data-demo="notif">Notification</button>
+      <button type="button" data-demo="charging">Charging</button>
+      <button type="button" data-demo="silent">Silent</button>
+      <button type="button" data-demo="airpods">AirPods</button>
+      <button type="button" data-demo="flashlight">Flashlight</button>
+      <button type="button" data-demo="shelf">Quick Shelf</button>
+      <button type="button" data-demo="idle">Idle</button>
+    </div>
+
+    <div class="tuning">
+      <label>Notch <select id="notchStyle"><option value="Narrow (iPhone 13/14)">iPhone 13 / 14</option><option value="Wide (iPhone X-12)">iPhone X – 12</option></select></label>
+      <label>Spring <select id="feel"><option value="Fluid">Fluid</option><option value="Snappy">Snappy</option><option value="Calm">Calm</option></select></label>
+    </div>
+  </section>
+</main>
+
+<script src="source/tweaks/Cove/tweak.js?v=1.0.0"></script>
+<script>
+const copyBtn = document.querySelector('#copy');
+copyBtn.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(document.querySelector('#url').textContent);
+    copyBtn.textContent = 'Copied ✓';
+  } catch {
+    copyBtn.textContent = 'Copy URL below';
+  }
+  setTimeout(() => (copyBtn.textContent = 'Copy source URL'), 2000);
+};
+
+const bodyPath = document.querySelector('#cove-body');
+const rimPath = document.querySelector('#cove-rim');
+const hwCutout = document.querySelector('#hw-cutout');
+const hitEl = document.querySelector('#cove-hit');
+const contentEl = document.querySelector('#cove-content');
+const scrimEl = document.querySelector('#scrim');
+const notchSel = document.querySelector('#notchStyle');
+const feelSel = document.querySelector('#feel');
+const demoBtns = [...document.querySelectorAll('#demos button')];
+
+const tracks = [
+  { title: 'Midnight City', artist: 'M83 · Hurry Up, We’re Dreaming', dur: 244, el: 98 },
+  { title: 'Instant Crush', artist: 'Daft Punk · Random Access Memories', dur: 337, el: 142 },
+  { title: 'Starboy', artist: 'The Weeknd · Starboy', dur: 230, el: 64 }
+];
+
+const sim = {
+  mode: 'idle',
+  expandedMode: null,
+  banner: null,
+  hud: null,
+  mediaActive: false,
+  playing: true,
+  trackIdx: 0,
+  flashlightLevel: 0,
+  silent: false,
+  hudTimer: null,
+  bannerTimer: null
+};
+
+function getMetrics() {
+  return coveMetrics(390, 844, 47, 'iPhone14,7', notchSel.value, 0, 0);
+}
+
+// Interruptible real-time spring simulation matching native CASpringAnimation parameters
+const springState = {
+  w: 162, vw: 0,
+  h: 32, vh: 0,
+  ear: 7, vear: 0,
+  r: 18, vr: 0,
+  rim: 0, vrim: 0,
+  target: null,
+  params: coveSpringParams('Fluid', true),
+  raf: 0,
+  lastT: 0
+};
+
+function syncHardwareCutout() {
+  const m = getMetrics();
+  const idle = coveStateSpec('idle', m);
+  hwCutout.setAttribute('d', coveSegmentsToSvg(covePathSegments(m.cx, idle.w, idle.h, idle.ear, idle.r)));
+}
+
+function drawSilhouette() {
+  const m = getMetrics();
+  const { w, h, ear, r, rim } = springState;
+  bodyPath.setAttribute('d', coveSegmentsToSvg(covePathSegments(m.cx, w, h, ear, r)));
+  rimPath.setAttribute('d', coveSegmentsToSvg(coveRimSegments(m.cx, w, h, ear, r)));
+  rimPath.setAttribute('opacity', String(Math.max(0, Math.min(0.3, rim))));
+
+  const leftPct = ((m.cx - w / 2) / 390) * 100;
+  const widthPct = (w / 390) * 100;
+  const heightPct = (Math.max(h, m.notchH + 6) / 844) * 100;
+  hitEl.style.left = leftPct + '%';
+  hitEl.style.width = widthPct + '%';
+  hitEl.style.height = heightPct + '%';
+  hitEl.style.borderBottomLeftRadius = (r / Math.max(w, 1) * 100) + '% ' + (r / Math.max(h, 1) * 100) + '%';
+  hitEl.style.borderBottomRightRadius = hitEl.style.borderBottomLeftRadius;
+}
+
+function stepSpring(now) {
+  if (!springState.lastT) springState.lastT = now;
+  const dt = Math.min(0.032, (now - springState.lastT) / 1000);
+  springState.lastT = now;
+  const t = springState.target;
+  const { stiffness: k, damping: d, mass: m } = springState.params;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let moving = false;
+  for (const [valK, velK, goal] of [
+    ['w', 'vw', t.w], ['h', 'vh', t.h], ['ear', 'vear', t.ear], ['r', 'vr', t.r], ['rim', 'vrim', t.rimOpacity]
+  ]) {
+    if (reduced) {
+      springState[valK] = goal;
+      springState[velK] = 0;
+      continue;
+    }
+    const x = springState[valK] - goal;
+    const a = (-k * x - d * springState[velK]) / m;
+    springState[velK] += a * dt;
+    springState[valK] += springState[velK] * dt;
+    if (Math.abs(springState[valK] - goal) > 0.08 || Math.abs(springState[velK]) > 0.25) {
+      moving = true;
+    } else {
+      springState[valK] = goal;
+      springState[velK] = 0;
+    }
+  }
+  drawSilhouette();
+  if (moving) springState.raf = requestAnimationFrame(stepSpring);
+  else { springState.raf = 0; springState.lastT = 0; }
+}
+
+function renderInner(spec, m) {
+  const topPct = (m.contentTop / Math.max(spec.h, m.notchH + 6)) * 100;
+  const tr = tracks[sim.trackIdx];
+  const pad = `position:absolute;left:0;right:0;top:${topPct}%;bottom:0;padding:0 12px`;
+
+  if (spec.mode === 'idle') {
+    contentEl.innerHTML = '';
+    return;
+  }
+  if (spec.mode === 'compact') {
+    if (sim.mediaActive && sim.flashlightLevel > 0) {
+      contentEl.innerHTML = `
+        <div class="cv-row" style="${pad};justify-content:space-between">
+          <div class="cv-art" style="width:18px;height:18px;font-size:9px">♪</div>
+          <span style="color:#ffca44;font-size:13px">🔦</span>
+          <div class="cv-wave ${sim.playing ? '' : 'paused'}"><span></span><span></span><span></span><span></span><span></span></div>
+        </div>`;
+    } else if (sim.mediaActive) {
+      contentEl.innerHTML = `
+        <div class="cv-row" style="${pad};gap:7px">
+          <div class="cv-art" style="width:18px;height:18px;font-size:9px">♪</div>
+          <div style="flex:1;min-width:0;font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(255,255,255,.92)">${tr.title}</div>
+          <div class="cv-wave ${sim.playing ? '' : 'paused'}"><span></span><span></span><span></span><span></span><span></span></div>
+        </div>`;
+    } else {
+      const dots = [1, 2, 3, 4].map(i => `<i style="display:inline-block;width:4px;height:4px;border-radius:99px;background:${i <= sim.flashlightLevel ? '#ffca44' : 'rgba(255,255,255,.22)'}"></i>`).join('');
+      contentEl.innerHTML = `
+        <div class="cv-row" style="${pad};justify-content:space-between">
+          <span style="font-size:11px;font-weight:600;color:#ffca44">✦ Flashlight</span>
+          <span style="display:flex;gap:3px">${dots}</span>
+        </div>`;
+    }
+    return;
+  }
+  if (spec.mode === 'hud') {
+    const h = sim.hud;
+    const rightHtml = h.progress !== undefined
+      ? `<div style="text-align:right;min-width:60px">
+           <div style="font-size:11px;font-weight:600;color:${h.color};font-variant-numeric:tabular-nums">${h.badge}</div>
+           <div style="width:54px;height:5px;border-radius:99px;background:rgba(255,255,255,.16);margin-top:3px;overflow:hidden">
+             <div style="width:${Math.round(h.progress * 100)}%;height:100%;background:${h.color};border-radius:99px"></div>
+           </div>
+         </div>`
+      : `<div style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:99px;background:${h.bg};color:${h.color}">${h.badge}</div>`;
+    contentEl.innerHTML = `
+      <div class="cv-row" style="${pad};gap:10px;padding:0 14px">
+        <div class="${h.shake ? 'bell-shake' : ''}" style="width:28px;height:28px;border-radius:99px;background:${h.bg};color:${h.color};display:grid;place-items:center;font-size:13px;flex:none">${h.glyph}</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${h.title}</div>
+          ${h.subtitle ? `<div style="font-size:10.5px;color:rgba(255,255,255,.55)">${h.subtitle}</div>` : ''}
+        </div>
+        ${rightHtml}
+      </div>`;
+    return;
+  }
+  if (spec.mode === 'banner') {
+    const b = sim.banner;
+    contentEl.innerHTML = `
+      <div class="cv-row" style="${pad};gap:10px;padding:0 14px">
+        <div style="width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#3fe065,#17a33d);display:grid;place-items:center;font-size:16px;flex:none">💬</div>
+        <div style="flex:1;min-width:0">
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <span style="font-size:12.5px;font-weight:650">${b.title}</span>
+            <span style="font-size:10px;color:rgba(255,255,255,.45)">now</span>
+          </div>
+          <div style="font-size:11.5px;color:rgba(255,255,255,.78);line-height:1.3;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${b.message}</div>
+        </div>
+      </div>`;
+    return;
+  }
+  if (spec.mode === 'expanded-media') {
+    const pct = Math.round((tr.el / tr.dur) * 100);
+    contentEl.innerHTML = `
+      <div style="${pad};padding:6px 16px 12px;display:flex;flex-direction:column;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:11px">
+          <div class="cv-art" style="width:46px;height:46px;font-size:20px">♪</div>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${tr.title}</div>
+            <div style="font-size:11.5px;color:rgba(255,255,255,.58);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${tr.artist}</div>
+          </div>
+          <div class="cv-wave ${sim.playing ? '' : 'paused'}" style="height:18px"><span></span><span></span><span></span><span></span><span></span></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:10px;color:rgba(255,255,255,.5);font-variant-numeric:tabular-nums">
+          <span>${coveFormatDuration(tr.el)}</span>
+          <div style="flex:1;height:3.5px;border-radius:99px;background:rgba(255,255,255,.16);overflow:hidden">
+            <div style="width:${pct}%;height:100%;background:#fff;border-radius:99px"></div>
+          </div>
+          <span>-${coveFormatDuration(tr.dur - tr.el)}</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:18px">
+          <button class="cv-btn" data-act="prev" style="width:36px;height:36px;font-size:14px">⏮</button>
+          <button class="cv-btn" data-act="play" style="width:44px;height:44px;font-size:18px;background:rgba(255,255,255,.16)">${sim.playing ? '⏸' : '▶'}</button>
+          <button class="cv-btn" data-act="next" style="width:36px;height:36px;font-size:14px">⏭</button>
+        </div>
+        <div class="cv-grab"></div>
+      </div>`;
+    return;
+  }
+  if (spec.mode === 'expanded-flashlight') {
+    const segs = [1, 2, 3, 4].map(l => {
+      const lit = l <= sim.flashlightLevel;
+      return `<button type="button" data-flash="${l}" style="flex:1;height:32px;border-radius:12px;font-size:11px;font-weight:650;background:${lit ? '#ffc238' : 'rgba(255,255,255,.1)'};color:${lit ? '#151005' : 'rgba(255,255,255,.72)'}">${l * 25}%</button>`;
+    }).join('');
+    contentEl.innerHTML = `
+      <div style="${pad};padding:6px 16px 14px;display:flex;flex-direction:column;justify-content:space-between">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:10px">
+            <div style="width:32px;height:32px;border-radius:99px;background:rgba(255,194,56,.22);color:#ffca44;display:grid;place-items:center">✦</div>
+            <div>
+              <div style="font-size:13.5px;font-weight:650">Flashlight</div>
+              <div style="font-size:11px;color:rgba(255,255,255,.55)">${sim.flashlightLevel * 25}% Brightness</div>
+            </div>
+          </div>
+          <button type="button" class="cv-pill" data-act="flash-off" style="background:rgba(255,69,58,.24);color:#ff6961">Turn Off</button>
+        </div>
+        <div style="display:flex;gap:7px">${segs}</div>
+        <div class="cv-grab"></div>
+      </div>`;
+    return;
+  }
+  if (spec.mode === 'expanded-shelf') {
+    contentEl.innerHTML = `
+      <div style="${pad};padding:5px 16px 14px;display:flex;flex-direction:column;justify-content:space-between">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-variant-numeric:tabular-nums">
+          <span style="color:#34d86b;font-weight:600">⚡ 84%</span>
+          <span style="color:rgba(255,255,255,.56)">↑ 42 KB/s &nbsp; ↓ 2.8 MB/s</span>
+        </div>
+        <div style="display:flex;gap:7px">
+          <button type="button" class="cv-tile ${sim.flashlightLevel > 0 ? 'amber' : ''}" data-act="shelf-torch"><span>✦</span><span>Torch</span></button>
+          <button type="button" class="cv-tile ${sim.silent ? 'red' : ''}" data-act="shelf-silent"><span>${sim.silent ? '🔕' : '🔔'}</span><span>${sim.silent ? 'Silent' : 'Ring'}</span></button>
+          <button type="button" class="cv-tile" data-act="shelf-shot"><span>⊞</span><span>Shot</span></button>
+          <button type="button" class="cv-tile" data-act="shelf-lock"><span>🔒</span><span>Lock</span></button>
+        </div>
+        <div style="text-align:center;font-size:10px;color:rgba(255,255,255,.38)">Cove · Tap outside to close</div>
+        <div class="cv-grab"></div>
+      </div>`;
+  }
+}
+
+function syncUI(activeDemoKey) {
+  const m = getMetrics();
+  const nextMode = covePriorityMode(sim);
+  const prevSpec = springState.target || coveStateSpec('idle', m);
+  const nextSpec = coveStateSpec(nextMode, m);
+  const expanding = (nextSpec.w * nextSpec.h) >= (prevSpec.w * prevSpec.h);
+
+  sim.mode = nextMode;
+  springState.target = nextSpec;
+  springState.params = coveSpringParams(feelSel.value, expanding);
+  scrimEl.classList.toggle('open', !!nextSpec.fullscreenScrim);
+  renderInner(nextSpec, m);
+
+  if (activeDemoKey) {
+    demoBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.demo === activeDemoKey)));
+  }
+  if (!springState.raf) springState.raf = requestAnimationFrame(stepSpring);
+}
+
+function clearTransients() {
+  clearTimeout(sim.hudTimer);
+  clearTimeout(sim.bannerTimer);
+  sim.hud = null;
+  sim.banner = null;
+}
+
+function runDemo(key) {
+  clearTransients();
+  if (key === 'idle') {
+    sim.expandedMode = null;
+    sim.mediaActive = false;
+    sim.flashlightLevel = 0;
+    syncUI('idle');
+    return;
+  }
+  if (key === 'media') {
+    sim.mediaActive = true;
+    sim.playing = true;
+    sim.expandedMode = null;
+    syncUI('media');
+    return;
+  }
+  if (key === 'notif') {
+    sim.expandedMode = null;
+    sim.banner = {
+      title: 'Alex',
+      message: 'Cove looks like Apple actually designed it for the iPhone 14 notch!'
+    };
+    syncUI('notif');
+    sim.bannerTimer = setTimeout(() => { sim.banner = null; syncUI(); }, 4800);
+    return;
+  }
+  if (key === 'charging') {
+    sim.expandedMode = null;
+    sim.hud = { title: 'Charging', badge: '84%', progress: 0.84, glyph: '⚡', color: '#34d86b', bg: 'rgba(52,216,107,.20)' };
+    syncUI('charging');
+    sim.hudTimer = setTimeout(() => { sim.hud = null; syncUI(); }, 2800);
+    return;
+  }
+  if (key === 'silent') {
+    sim.silent = !sim.silent;
+    sim.expandedMode = null;
+    sim.hud = sim.silent
+      ? { title: 'Silent Mode', badge: 'Silent', glyph: '🔕', color: '#ff5247', bg: 'rgba(255,69,58,.22)', shake: true }
+      : { title: 'Ring Mode', badge: 'Ring', glyph: '🔔', color: '#f4f7ff', bg: 'rgba(255,255,255,.15)', shake: true };
+    syncUI('silent');
+    sim.hudTimer = setTimeout(() => { sim.hud = null; syncUI(); }, 2300);
+    return;
+  }
+  if (key === 'airpods') {
+    sim.expandedMode = null;
+    sim.hud = { title: 'Aiden’s AirPods Pro', subtitle: 'Audio Connected', badge: 'On', glyph: '🎧', color: '#38d977', bg: 'rgba(56,217,119,.20)' };
+    syncUI('airpods');
+    sim.hudTimer = setTimeout(() => { sim.hud = null; syncUI(); }, 3000);
+    return;
+  }
+  if (key === 'flashlight') {
+    sim.flashlightLevel = sim.flashlightLevel || 3;
+    sim.expandedMode = 'expanded-flashlight';
+    syncUI('flashlight');
+    return;
+  }
+  if (key === 'shelf') {
+    sim.expandedMode = 'expanded-shelf';
+    syncUI('shelf');
+  }
+}
+
+hitEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (btn) {
+    e.stopPropagation();
+    const act = btn.dataset.act;
+    const fl = btn.dataset.flash;
+    if (act === 'play') { sim.playing = !sim.playing; syncUI(); return; }
+    if (act === 'prev') { sim.trackIdx = (sim.trackIdx + tracks.length - 1) % tracks.length; syncUI(); return; }
+    if (act === 'next') { sim.trackIdx = (sim.trackIdx + 1) % tracks.length; syncUI(); return; }
+    if (act === 'flash-off') { sim.flashlightLevel = 0; sim.expandedMode = null; syncUI(); return; }
+    if (fl) { sim.flashlightLevel = Number(fl); syncUI(); return; }
+    if (act === 'shelf-torch') { sim.flashlightLevel = sim.flashlightLevel > 0 ? 0 : 3; syncUI(); return; }
+    if (act === 'shelf-silent') { sim.silent = !sim.silent; syncUI(); return; }
+    if (act === 'shelf-shot' || act === 'shelf-lock') { sim.expandedMode = null; syncUI(); return; }
+    return;
+  }
+  if (sim.mode === 'idle') {
+    sim.expandedMode = 'expanded-shelf';
+    syncUI('shelf');
+  } else if (sim.mode === 'compact') {
+    sim.expandedMode = sim.mediaActive ? 'expanded-media' : 'expanded-flashlight';
+    syncUI();
+  } else if (sim.mode === 'banner') {
+    clearTimeout(sim.bannerTimer);
+    sim.banner = null;
+    syncUI();
+  }
+});
+
+scrimEl.addEventListener('click', () => {
+  sim.expandedMode = null;
+  syncUI();
+});
+
+demoBtns.forEach(b => b.addEventListener('click', () => runDemo(b.dataset.demo)));
+notchSel.addEventListener('change', () => { syncHardwareCutout(); syncUI(); });
+feelSel.addEventListener('change', () => syncUI());
+
+syncHardwareCutout();
+runDemo('media');
+</script>
+</html>

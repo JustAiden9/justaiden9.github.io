@@ -1,6 +1,6 @@
 {
  "name": "Aiden • Tweaks",
- "description": "Notification lighting, live wallpapers and snowfall for jinsb: Bloom, Drift, Drift Clips and Snowfall.",
+ "description": "Dynamic Notch, notification lighting, live wallpapers and snowfall for jinsb: Bloom, Cove, Drift, Drift Clips and Snowfall.",
  "packages": [
   {
    "id": "io.github.justaiden9.bloom",
@@ -12,6 +12,18 @@
    "file": "packages/io.github.justaiden9.bloom-2.1.2.json",
    "sha256": "fe40e542304607014072f03ce65f4d66d33a1dde75bfcb6a8b9ddff09ea45f2f",
    "icon": "icons/io.github.justaiden9.bloom.png"
+  },
+  {
+   "id": "io.github.justaiden9.cove",
+   "name": "Cove",
+   "version": "1.0.0",
+   "author": "Aiden",
+   "description": "A fluid, OLED Dynamic Notch experience designed for notched iPhones: Now Playing, Notifications, System HUDs, Flashlight controls and a Quick Shelf.",
+   "section": "System",
+   "only": "bar",
+   "file": "packages/io.github.justaiden9.cove-1.0.0.json",
+   "sha256": "66b47d92bfc7e801a9be359179a996903f930a8c04cc9daa2df737bc5b77db5d",
+   "icon": "icons/io.github.justaiden9.cove.png"
   },
   {
    "id": "io.github.justaiden9.driftclips",
@@ -38,12 +50,12 @@
   {
    "id": "io.github.justaiden9.snowfall",
    "name": "Snowfall",
-   "version": "1.1.0",
+   "version": "1.2.0",
    "author": "Aiden",
-   "description": "Depth-layered snow falling on the Lock Screen and Home Screen, with shape, colour, density, speed, wind and flake size settings.",
+   "description": "Depth-layered snow on the Lock Screen and Home Screen with snow piling up on the Dock and apps, plus gyroscope gravity and shake-to-swirl.",
    "section": "Lock Screen",
-   "file": "packages/io.github.justaiden9.snowfall-1.1.0.json",
-   "sha256": "f1d5124745448bca57b81b675292a102ea6e3bece25c0ebc741bda7ca6388141",
+   "file": "packages/io.github.justaiden9.snowfall-1.2.0.json",
+   "sha256": "b6592ed3b4408478516dd707a084aba7b8893d2f47691167606a5d308af4d6e2",
    "icon": "icons/io.github.justaiden9.snowfall.png"
   }
  ],

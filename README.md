@@ -5,9 +5,26 @@
 | Tweak | What it does |
 | --- | --- |
 | <img src="icons/io.github.justaiden9.bloom.png" width="40" alt=""> **Bloom** | Lights up the camera cutout for notifications. [Preview the animations](https://justaiden9.github.io/bloom.html) |
+| <img src="icons/io.github.justaiden9.cove.png" width="40" alt=""> **Cove** | Fluid OLED Dynamic Notch for notched iPhones with Now Playing, Notifications, System HUDs, Flashlight and Quick Shelf. [Interactive preview](https://justaiden9.github.io/cove.html) |
 | <img src="icons/io.github.justaiden9.drift.png" width="40" alt=""> **Drift** | Plays live wallpapers on the Lock Screen and Home Screen. |
 | <img src="icons/io.github.justaiden9.driftclips.png" width="40" alt=""> **Drift Clips** | Plays lock and unlock videos. Requires Drift. |
 | <img src="icons/io.github.justaiden9.snowfall.png" width="40" alt=""> **Snowfall** | Snow falls on the Lock Screen and Home Screen, with adjustable speed, wind and flake size. |
+
+## Cove
+
+Cove (`io.github.justaiden9.cove`) brings an Apple-style Dynamic Notch experience designed specifically for notched iPhones (iPhone X through base iPhone 14). Instead of forcing a floating Dynamic Island pill below the cutout, Cove fuses pure `#000000` OLED curves seamlessly to the top hardware bezel with concave top-corner fillets, a subtle hairline bottom/side glass rim, and interruptible Core Animation spring morphs (`CASpringAnimation`):
+
+- **Hybrid morphology**: stays completely invisible inside the physical notch at rest; drops downward as a notch-width chin for ongoing live activities (keeping the status bar clock and signal/battery untouched); widens smoothly for brief system HUDs and notification banners; and blooms into a full interactive OLED card on tap.
+- **Now Playing**: compact album art + GPU-animated equalizer bars; tap to expand a full playback card with live progress bar, Previous / Play-Pause / Next controls and one-tap app jump.
+- **System HUDs**: Charging & battery fill capsule, Low Battery warning, Low Power Mode, Silent / Ring switch with bell-shake animation, AirPods / Bluetooth audio route connect, and Unlock padlock pulse.
+- **Notch Notifications**: notch-anchored banner with app icon and message preview (privacy-aware while locked); tap to open, long-press to expand full text, swipe up to dismiss.
+- **Flashlight & Idle Quick Shelf**: live flashlight badge with 4-step brightness dimmer, plus tap the idle notch for live battery, network speed, Torch, Silent, Screenshot and Lock quick controls.
+
+1. Add https://justaiden9.github.io/ in jinsb → Sources.
+2. Install **Cove**, keep **Stay without jinsb** enabled (for full touch & gesture interactivity), enable Cove and tap **Inject**.
+3. Pick a demo in **Preview demo** and flip **Flip to preview Cove** to test each mode immediately.
+
+`source/tweaks/Cove/tweak.js` is the tweak; `cove.html` shares the exact same Bezier curve and spring functions (`coveMetrics`, `coveStateSpec`, `covePathSegments`, `coveRimSegments`, `coveSpringParams`) for browser preview. Verified with `node test-cove.cjs` against both resident (`newClass`) and bridge-only mocked SpringBoard runtimes; real device delivery still needs an on-device test.
 
 ## Drift
 
@@ -22,13 +39,13 @@ DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift.
 
 ## Snowfall
 
-Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation snowflakes natively on the Lock Screen (`CSCoverSheetView` inside `SBCoverSheetWindow`) and Home Screen (`SBRootFolderView` inside `SBHomeScreenWindow`) so snow stays visible while locked, moves smoothly with the Cover Sheet and never appears on top of apps. Settings in jinsb: **Show Snow On** (Both, Lock Screen or Home Screen), **Snowflake** (Snowflake, Soft Dot or Star), **Colour** (White, Ice, Pink or Gold), **Snowfall density**, **Speed (%)**, **Wind (negative = left)**, **Flake size (%)** and **Home Screen: In front of icons**. Slider changes are debounced so dragging never stalls SpringBoard, toggling **In front of icons** reorders the layer in place, and turning the tweak off removes every snow view cleanly.
+Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation snowflakes natively on the Lock Screen (`CSCoverSheetView` inside `SBCoverSheetWindow`) and Home Screen (`SBRootFolderView` inside `SBHomeScreenWindow`) so snow stays visible while locked, moves smoothly with the Cover Sheet and never appears on top of apps. Snow gradually piles up in sculpted snowdrifts on the Dock (`SBDockView`) and Home Screen app icons and widgets (`SBIconView`, placed above the icon artwork and behind notification badges), while gyroscope gravity (`CMMotionManager`) redirects snowfall along real-world tilt, shifts 3D depth parallax as you move your phone, and lets you shake or flip your iPhone to swirl the snow and shed snowdrifts so fresh snow builds back up. Settings in jinsb: **Show Snow On** (Both, Lock Screen or Home Screen), **Snowflake** (Snowflake, Soft Dot or Star), **Colour** (White, Ice, Pink or Gold), **Snowfall density**, **Speed (%)**, **Wind (negative = left)**, **Flake size (%)**, **Home Screen: In front of icons**, **Pile up on dock & apps** and **Gyroscope gravity & tilt**.
 
 1. Add https://justaiden9.github.io/ in jinsb → Sources.
 2. Install **Snowfall**, enable it, then tap **Inject** on the Log tab. Keep jinsb in the background.
-3. Adjust density, speed, wind, flake size and the other settings in jinsb; snow updates cleanly after changes.
+3. Adjust density, speed, wind, flake size, pileup and gyroscope settings in jinsb; snow updates cleanly after changes.
 
-`source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale across three parallax depth bands. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
+`source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale inside three rotated depth-band layers. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
 ## Bloom for jinsb · 2.1.2 beta
 
@@ -64,6 +81,7 @@ Use the [jinsb source template](https://github.com/34306/jinsb/tree/7da18b576742
 
     python3 ../jinsb/tools/make_source.py source -o .
     node test.cjs
+    node test-cove.cjs
     node test-snowfall.cjs
 
 Bump the version in source/tweaks/Bloom/package.json before publishing changes. The site and native renderer share cameraArt() and lightPaths().
