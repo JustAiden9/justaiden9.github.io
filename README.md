@@ -19,7 +19,7 @@ DriftLive (`io.github.justaiden9.drift`) follows the wallpaper applied in Drift.
 
 `source/tweaks/DriftLive/tweak.js` and `source/tweaks/DriftClips/tweak.js` are the tweaks. They were tested with a mocked jinsb bridge and the Drift payload generator; real SpringBoard delivery still needs a device test.
 
-## Bloom for jinsb · 2.1.0 beta
+## Bloom for jinsb · 2.1.1 beta
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 

@@ -31,6 +31,9 @@ function lightPaths(w, h, radius, notch, style, weight) {
 function cameraArt(w, format, style, weight) {
   const cx = w/2, island = format === "Island", flat = format === "Flat";
   const base = flat ? 0 : island ? 48 : 33;
+  // The notch is part of the top edge, so art anchored around it ends up
+  // behind the cutout. Drop the notched artwork below the notch.
+  const drop = format === "Notch" ? base : 0;
   const span = Math.min(w*.245, island ? 63 : 80);
   const items = [];
   function add(x,y,delay,alpha,shade,tracks,shape) {
@@ -51,9 +54,9 @@ function cameraArt(w, format, style, weight) {
     for (const sign of [-1,1]) {
       seeds.forEach(([u,r,dy,dx,t,s],i)=>{
         const delay=t+(sign===1 ? .016 : 0);
-        add(cx+sign*u*span,base-9,delay,[.38,.56,.62,.51][s],s,{
+        add(cx+sign*u*span,base-9+drop,delay,[.38,.56,.62,.51][s],s,{
           "transform.scale":[.06,.06,.81,1,.86,.12,.06],
-          "position.y":[0,0,.63,1,.71,0,0].map(v=>base-9+v*(dy+sign*(i%3))),
+          "position.y":[0,0,.63,1,.71,0,0].map(v=>base-9+drop+v*(dy+sign*(i%3))),
           "position.x":[0,0,.46,1,1.34,1.55,1.55].map(v=>cx+sign*(u*span+dx*v))
         },{r});
       });
@@ -71,7 +74,7 @@ function cameraArt(w, format, style, weight) {
         path.push([...point(-12,tip*.35),...point(-14,tip*.67),...point(0,tip)],
                   [...point(14,tip*.67),...point(12,tip*.35),0,0]);
       }
-      add(cx,base-3,.02+row*.091,.87,1+row,{
+      add(cx,base-3+drop,.02+row*.091,.87,1+row,{
         "transform.scale":[.02,.02,.56,1.05,1,.45,.02],
         "transform.rotation.z":[-.26,-.26,-.13,0,.055,.18,.18].map(v=>row===1?-v:v),
         strokeEnd:[0,0,.48,1,1,1,1]
@@ -79,7 +82,7 @@ function cameraArt(w, format, style, weight) {
     }
     for(let i=0;i<9;i++){
       const angle=(i-4)*.325;
-      const distance=82+9*(i%2), x=cx+Math.sin(angle)*distance, y=base+Math.cos(angle)*distance;
+      const distance=82+9*(i%2), x=cx+Math.sin(angle)*distance, y=base+drop+Math.cos(angle)*distance;
       add(x,y,.2+.026*(i%5),.94,3,{
         "transform.scale":[0,0,1,.54,.82,0,0],
         "position.y":[-18,-18,-9,0,4,10,10].map(d=>d+y)
@@ -93,7 +96,7 @@ function cameraArt(w, format, style, weight) {
         : [[0,base+3],[sign*(span-18),base+3],
           [sign*(span+5),base+3,sign*(span-5),4,sign*(span+14),4],
           [sign*(side-43),4],[sign*(side-18),4,sign*side,22,sign*side,47],[sign*side,92]];
-      for(let n=0;n<2;n++) add(cx,0,.015+n*.19,n?.55:1,n?1:3,{
+      for(let n=0;n<2;n++) add(cx,drop,.015+n*.19,n?.55:1,n?1:3,{
         strokeStart:[0,0,0,.18,.63,1,1],strokeEnd:[0,0,.34,.8,1,1,1]
       },{path,width:weight*(n?3.3:1.5),fill:0});
     }

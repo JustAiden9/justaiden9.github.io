@@ -65,6 +65,12 @@ for (const style of ["Bloom","Blossom","Halo"]) {
         assert.ok(values.every(Number.isFinite));
       }
       assert.equal(part.tracks.opacity.at(-1),0);
+      if (camera === "Notch") {
+        if (part.r) assert.ok(part.y - part.r >= 34);
+        else for (const segment of part.path)
+          for (let i=1; i<segment.length; i+=2) assert.ok(part.y + segment[i] >= 34);
+        assert.ok((part.tracks["position.y"] || []).every(v => v >= 34));
+      }
     }
     Object.assign(settings,{style,camera,preview:!settings.preview});
     change(); timers.shift()(); assert.equal(hidden,false);
