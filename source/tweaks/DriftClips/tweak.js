@@ -120,11 +120,29 @@ function screenSize() {
   const b = cls("UIScreen").mainScreen().bounds();
   return [b[2], b[3]];
 }
-function overlayFrame() {
-  // Clips always live in CSCoverSheetView, whose bounds can be 2x screen
-  // height for its vertical slide container. Always pin to display size.
+function overlayFrame(parent) {
+  // CSCoverSheetView bounds can be 2x screen height for its vertical slide
+  // container. Pin Cover Sheet clips to display size, and only adopt modest
+  // overscan (<= 25%) when mounted in the unified PosterBoard wallpaper window.
   const size = screenSize();
-  return [0, 0, size[0], size[1]];
+  let w = size[0], h = size[1];
+  let parentName = "";
+  try { parentName = parent ? String(parent.class()) : ""; } catch (e) {}
+  if (!parent || parentName === "CSCoverSheetView" || parentName === "CSMainPageView") {
+    return [0, 0, w, h];
+  }
+  try {
+    if (typeof parent.bounds === "function") {
+      const b = parent.bounds();
+      const bw = b ? Number(b[2]) : 0;
+      const bh = b ? Number(b[3]) : 0;
+      if (bw > 0 && bh > 0 && bw <= w * 1.25 && bh <= h * 1.25) {
+        if (bw > w) w = bw;
+        if (bh > h) h = bh;
+      }
+    }
+  } catch (e) {}
+  return [0, 0, w, h];
 }
 function setFixedMask(view) {
   try {
@@ -396,6 +414,9 @@ function loadManifest(raw) {
   manifest = parsed;
   manifest._clips = { unlock: unlock, lock: lock };
   manifest._staged = { unlock: false, lock: false };
+  // Pre-stage clips up front so the first unlock/lock swipe has zero disk-copy lag.
+  if (unlock) ensureClipStaged("unlock");
+  if (lock) ensureClipStaged("lock");
   say("clips", "ready");
   return true;
 }
@@ -431,6 +452,25 @@ function driftOverlay() {
         const found = pages[i].viewWithTag_(DRIFT_TAG);
         if (found) return found;
       } catch (e) {}
+    }
+  } catch (e) {}
+  // Unified wallpaper layer mode mounts DriftLive inside _SBWallpaperSecureWindow.
+  try {
+    if (cls("PBUIPosterSceneLayerHostView")) {
+      const list = views("PBUIPosterSceneLayerHostView") || [];
+      for (let i = 0; i < list.length; i++) {
+        let win = null, winClass = "";
+        try { win = list[i].window(); winClass = win ? String(win.class()) : ""; } catch (e) {}
+        if (!win) continue;
+        let wallpaperWindow = winClass.indexOf("Wallpaper") >= 0 || winClass.indexOf("Poster") >= 0;
+        if (!wallpaperWindow) { try { wallpaperWindow = Number(win.windowLevel()) < 0; } catch (e) { wallpaperWindow = false; } }
+        if (!wallpaperWindow) continue;
+        const subs = win.subviews && win.subviews();
+        const root = subs && subs.length ? subs[0] : null;
+        if (!root) continue;
+        const found = root.viewWithTag_ ? root.viewWithTag_(DRIFT_TAG) : null;
+        if (found) return found;
+      }
     }
   } catch (e) {}
   return null;
@@ -547,7 +587,8 @@ function playClip(kind) {
     try { player.call("insertItem:afterItem:", item, null); } catch (e) {}
     whenGone(player, "pause", 0);
 
-    const frame = overlayFrame();
+    const parent = (drift && typeof drift.superview === "function" && drift.superview()) || host;
+    const frame = overlayFrame(parent);
     const bounds = [0, 0, frame[2], frame[3]];
     box = cls("UIView").alloc().init();
     box.setFrame_(frame);
@@ -560,6 +601,17 @@ function playClip(kind) {
     layer.setFrame_(bounds);
     layer.setVideoGravity_(GRAVITY[String(manifest.fill || "fill").toLowerCase()] || GRAVITY.fill);
     box.layer().addSublayer_(layer);
+    // Avoid flashing a solid black rectangle while frame 0 decodes if
+    // AVPlayerLayer reports isReadyForDisplay.
+    let awaitingFirstFrame = false;
+    try {
+      if (typeof layer.isReadyForDisplay === "function" &&
+          (!layer.respondsToSelector_ || layer.respondsToSelector_("isReadyForDisplay")) &&
+          !layer.isReadyForDisplay()) {
+        box.setHidden_(true);
+        awaitingFirstFrame = true;
+      }
+    } catch (e) {}
     // Keep full-bleed square corners so the stock wallpaper behind never peeks
     // through the four corners during lock/unlock transitions or screenshots.
     box.setClipsToBounds_(true);
@@ -569,7 +621,11 @@ function playClip(kind) {
       try { player.pause(); } catch (e) {}
       return false;
     }
-    clip = { kind: kind, box: box, player: player, startedAt: Date.now(), played: false, duration: 0 };
+    clip = {
+      kind: kind, box: box, layer: layer, player: player,
+      startedAt: Date.now(), played: false, duration: 0,
+      awaitingFirstFrame: awaitingFirstFrame
+    };
     mixAudioSession();
     try { player.play(); } catch (e) {}
     startClipPoll();
@@ -587,6 +643,16 @@ function playClip(kind) {
 function pollClip() {
   if (!clip) { stopClipPoll(); return; }
   const elapsed = Date.now() - clip.startedAt;
+  if (clip.awaitingFirstFrame) {
+    let ready = elapsed >= 250;
+    if (!ready && clip.layer && typeof clip.layer.isReadyForDisplay === "function") {
+      try { ready = !!clip.layer.isReadyForDisplay(); } catch (e) { ready = true; }
+    }
+    if (ready) {
+      clip.awaitingFirstFrame = false;
+      try { clip.box.setHidden_(false); } catch (e) {}
+    }
+  }
   let done = false;
   let rate = 0;
   try { if (typeof clip.player.rate === "function") rate = Number(clip.player.rate()) || 0; } catch (e) {}
@@ -753,7 +819,7 @@ function tick() {
   }
 }
 
-log("DriftClips 1.1.2: start on", device.model, "iOS", device.system);
+log("DriftClips 1.2.0: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {

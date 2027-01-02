@@ -47,6 +47,7 @@ let batteryMonitoringInit = false;
 const players = { lock: null, home: null };
 const loopers = { lock: null, home: null };
 const playerRunning = { lock: false, home: false };
+const playerAppliedRate = { lock: 1, home: 1 };
 const prerollUntil = { lock: 0, home: 0 };
 let playlistIndex = 0;
 let playlistChangedAt = 0;
@@ -55,14 +56,25 @@ let frontBundle = null;
 let tiltMotion = null, tiltMode = "", tiltRunning = false, tiltRetryAt = 0;
 let tiltX = 0, tiltY = 0;
 let tiltToken = 0, tiltLoopActive = false, tiltTimerStop = null;
+let cachedTiltTarget = null;
+let unifiedActive = false;
 let homePosterSibling = null;
 let homeTargetIsPosterScene = false;
 let homeAppliedY = 0;
+let homeLastKidCount = -1;
+let lockPosterSibling = null;
+let lockTargetIsPosterScene = false;
+let lockAppliedY = 0;
+let lockLastKidCount = -1;
 let lockHostIsMainPage = false;
 let lastHookStateKey = "";
+let webNavDelegate = null;
 const shown = { lock: null, home: null };
 const shownKind = { lock: null, home: null };
 const playerLayers = { lock: null, home: null };
+const blurViews = { lock: null, home: null };
+const dimViews = { lock: null, home: null };
+const webLoadMeta = { lock: null, home: null };
 const webPaused = { lock: null, home: null };
 const lastTiltSent = { lock: null, home: null };
 const said = {};
@@ -157,9 +169,10 @@ function lowBatteryPaused() {
     return Math.round(level * 1000) / 10 <= lowBatteryThreshold();
   } catch (e) { return false; }
 }
-function powerAwake() {
+function powerAwake(screenOnOverride) {
   if (thermalThrottled() || lowBatteryPaused()) return false;
-  if (smartPauseEnabled() && (lowPowerMode() || !screenIsOn())) return false;
+  const onScreen = screenOnOverride === undefined ? screenIsOn() : !!screenOnOverride;
+  if (smartPauseEnabled() && (lowPowerMode() || !onScreen)) return false;
   return true;
 }
 function screenIsOn() {
@@ -661,10 +674,17 @@ function isLockBackdrop(v) {
   return n.indexOf("wallpaper") >= 0 || n.indexOf("poster") >= 0 || n.indexOf("background") >= 0;
 }
 
-// Keep the Lock Screen overlay at index 0 of CSCoverSheetView so it always
+// Keep the Lock Screen overlay at index 0 of CSCoverSheetView by default so it
 // stays strictly behind the clock, date, widgets, notifications, and quick
 // actions (on iOS 26/27 CSMainPageView sits ABOVE the Lock Screen clock!).
+// When the user enables "Unified wallpaper layer" (manifest.unifiedLayer) and
+// iOS 26/27's PosterBoard wallpaper window is available, place Lock overlays
+// inside _SBWallpaperSecureWindow instead of CSCoverSheetView.
 function lockTarget() {
+  if (unifiedActive) {
+    const poster = posterSceneTarget();
+    if (poster) return poster;
+  }
   const cs = coverSheet();
   if (!cs) return null;
   try {
@@ -873,12 +893,12 @@ function homeWallpaperTarget() {
   return homeAnchorTarget();
 }
 
-// Lock screen keeps the overlay at index 0 of CSCoverSheetView so the clock
-// stays strictly visible above it.
-// Home Screen inserts above/below the target sibling (between poster and
-// floating/dimming views), or on top of host.
+// Classic Lock screen keeps the overlay at index 0 of CSCoverSheetView so the
+// clock stays strictly visible above it.
+// PosterBoard / Home Screen inserts above/below the target sibling (between
+// poster and floating/dimming views), or on top of host.
 function insertOverlay(box, host, place, target) {
-  if (place === "lock") {
+  if (place === "lock" && !(target && target.isPosterScene)) {
     if (target && target.above) {
       try { host.insertSubview_aboveSubview_(box, target.above); } catch (e) {}
       let attached = false;
@@ -889,6 +909,13 @@ function insertOverlay(box, host, place, target) {
     return;
   }
   const tries = [];
+  if (place === "lock" && target && target.isPosterScene && shown.home) {
+    try {
+      if (sameView(shown.home.superview(), host)) {
+        tries.push(() => host.insertSubview_aboveSubview_(box, shown.home));
+      }
+    } catch (e) {}
+  }
   if (target && target.above) tries.push(() => host.insertSubview_aboveSubview_(box, target.above));
   if (target && target.below) tries.push(() => host.insertSubview_belowSubview_(box, target.below));
   tries.push(() => host.addSubview_(box));
@@ -900,41 +927,80 @@ function insertOverlay(box, host, place, target) {
   }
 }
 
-// Keep the Home overlay above all PosterBoard scene layers and mirror any
-// Reachability Y-offset so the live wallpaper follows Reachability smoothly
-// without tearing down the player or web view.
-function syncHomeLayout() {
-  const box = shown.home;
+// Keep a PosterBoard / Home overlay above all PosterBoard scene layers and
+// mirror any Reachability Y-offset smoothly without running a global views()
+// tree scan on every 1 s tick when host subviews haven't changed.
+function syncPosterOverlayLayout(place) {
+  const box = shown[place];
   if (!box) return;
   let host = null;
   try { host = box.superview(); } catch (e) { host = null; }
   if (!host) return;
 
-  if (homeTargetIsPosterScene) {
+  const isPoster = place === "home" ? homeTargetIsPosterScene : lockTargetIsPosterScene;
+  let posterSibling = place === "home" ? homePosterSibling : lockPosterSibling;
+  let appliedY = place === "home" ? homeAppliedY : lockAppliedY;
+  const lastKidCount = place === "home" ? homeLastKidCount : lockLastKidCount;
+
+  let kids = [];
+  try { kids = host.subviews() || []; } catch (e) { kids = []; }
+  let boxIndex = -1, posterIndex = -1;
+  for (let i = 0; i < kids.length; i++) {
+    if (sameView(kids[i], box)) boxIndex = i;
+    if (posterSibling && sameView(kids[i], posterSibling)) posterIndex = i;
+  }
+
+  // Only rescan PBUIPosterSceneLayerHostView if the cached poster sibling
+  // disappeared or host gained/changed subviews (avoids a full SpringBoard
+  // view-tree walk every second during steady state).
+  if (isPoster && (!posterSibling || posterIndex < 0 || kids.length !== lastKidCount)) {
     let win = null;
     try { win = host.window(); } catch (e) {}
     const topPoster = highestPosterAncestor(host, win, null);
-    if (topPoster) homePosterSibling = topPoster;
+    if (topPoster) {
+      posterSibling = topPoster;
+      posterIndex = -1;
+      for (let i = 0; i < kids.length; i++) {
+        if (sameView(kids[i], posterSibling)) { posterIndex = i; break; }
+      }
+    }
   }
 
-  if (homePosterSibling) {
+  if (posterSibling && posterIndex >= 0 && boxIndex >= 0 && boxIndex < posterIndex) {
     try {
-      const kids = host.subviews() || [];
-      let boxIndex = -1, posterIndex = -1;
+      host.insertSubview_aboveSubview_(box, posterSibling);
+      kids = host.subviews() || kids;
+    } catch (e) {}
+  }
+
+  // In unified separate-slot mode, keep the Lock overlay stacked above Home
+  // inside the shared wallpaper window.
+  if (place === "lock" && isPoster && shown.home) {
+    try {
+      let lockIdx = -1, homeIdx = -1;
       for (let i = 0; i < kids.length; i++) {
-        if (sameView(kids[i], box)) boxIndex = i;
-        if (sameView(kids[i], homePosterSibling)) posterIndex = i;
+        if (sameView(kids[i], box)) lockIdx = i;
+        if (sameView(kids[i], shown.home)) homeIdx = i;
       }
-      if (posterIndex >= 0 && boxIndex >= 0 && boxIndex < posterIndex) {
-        host.insertSubview_aboveSubview_(box, homePosterSibling);
+      if (homeIdx >= 0 && lockIdx >= 0 && lockIdx < homeIdx) {
+        host.insertSubview_aboveSubview_(box, shown.home);
+        kids = host.subviews() || kids;
       }
     } catch (e) {}
   }
 
+  if (place === "home") {
+    homePosterSibling = posterSibling;
+    homeLastKidCount = kids.length;
+  } else {
+    lockPosterSibling = posterSibling;
+    lockLastKidCount = kids.length;
+  }
+
   let targetY = reachabilityOffset();
-  if (!targetY && homePosterSibling) {
+  if (!targetY && posterSibling) {
     try {
-      const pf = homePosterSibling.frame();
+      const pf = posterSibling.frame();
       if (pf && Number.isFinite(Number(pf[1])) && Number(pf[1]) > 0) {
         targetY = Number(pf[1]);
       }
@@ -945,15 +1011,20 @@ function syncHomeLayout() {
   try { curFrame = box.frame(); } catch (e) {}
   const size = screenSize();
   const x = curFrame ? Number(curFrame[0]) || 0 : 0;
-  const curY = curFrame ? Number(curFrame[1]) || 0 : homeAppliedY;
+  const curY = curFrame ? Number(curFrame[1]) || 0 : appliedY;
   const w = curFrame && Number(curFrame[2]) > 0 ? Number(curFrame[2]) : size[0];
   const h = curFrame && Number(curFrame[3]) > 0 ? Number(curFrame[3]) : size[1];
-  if (Math.abs(targetY - curY) > 0.5 || Math.abs(targetY - homeAppliedY) > 0.5) {
+  if (Math.abs(targetY - curY) > 0.5 || Math.abs(targetY - appliedY) > 0.5) {
     try {
       box.setFrame_([x, targetY, w, h]);
-      homeAppliedY = targetY;
+      if (place === "home") homeAppliedY = targetY;
+      else lockAppliedY = targetY;
     } catch (e) {}
   }
+}
+
+function syncHomeLayout() {
+  syncPosterOverlayLayout("home");
 }
 
 // ---------------- per-place specs & playlist helpers ----------------
@@ -1043,6 +1114,7 @@ function baseSpec() {
   const entry = pickField(item, manifest, "entry");
   if (!isValidKind(kind) || !entry) return null;
   const root = (item && item.entry) ? (item.root || null) : (manifest.root || null);
+  const preview = (item && item.entry) ? (item.preview || null) : (manifest.preview || null);
   let tilt = false;
   if (item && item.tiltParallax !== undefined) tilt = boolFlag(item.tiltParallax);
   else if (item && item.tilt !== undefined) tilt = boolFlag(item.tilt);
@@ -1058,6 +1130,7 @@ function baseSpec() {
     kind: kind,
     entry: String(entry),
     root: root ? String(root) : null,
+    preview: preview ? String(preview) : null,
     fill: String(pickField(item, manifest, "fill") || "fill").toLowerCase(),
     dim: clamp01(pickField(item, manifest, "dim")),
     homeDim: pickField(item, manifest, "homeDim"),
@@ -1087,6 +1160,7 @@ function slotFor(place) {
       kind: hs.kind,
       entry: String(hs.entry),
       root: hs.root ? String(hs.root) : null,
+      preview: hs.preview ? String(hs.preview) : null,
       fill: String(hs.fill || base.fill || "fill").toLowerCase(),
       dim: hsDim,
       blur: hsBlur,
@@ -1107,6 +1181,7 @@ function slotFor(place) {
       kind: base.kind,
       entry: base.entry,
       root: base.root,
+      preview: base.preview,
       fill: base.fill,
       dim: homeDimVal,
       blur: homeBlurVal,
@@ -1120,6 +1195,7 @@ function slotFor(place) {
     kind: base.kind,
     entry: base.entry,
     root: base.root,
+    preview: base.preview,
     fill: base.fill,
     dim: base.dim,
     blur: 0,
@@ -1129,14 +1205,36 @@ function slotFor(place) {
     tiltParallax: base.tiltParallax
   };
 }
+function unifiedRequested() {
+  return !!(manifest && boolFlag(manifest.unifiedLayer));
+}
+function isUnifiedSharedBoth() {
+  if (!unifiedActive || !manifest) return false;
+  const where = String(manifest.where || "both").toLowerCase();
+  if (where !== "both") return false;
+  const lockSpec = slotFor("lock");
+  const homeSpec = slotFor("home");
+  if (!lockSpec || !homeSpec) return false;
+  return lockSpec.kind === homeSpec.kind &&
+    lockSpec.entry === homeSpec.entry &&
+    lockSpec.root === homeSpec.root &&
+    lockSpec.fill === homeSpec.fill &&
+    lockSpec.sound === homeSpec.sound &&
+    lockSpec.interactive === homeSpec.interactive &&
+    lockSpec.tiltParallax === homeSpec.tiltParallax &&
+    Math.abs(lockSpec.rate - homeSpec.rate) < 1e-6;
+}
 function wanted(place) {
   if (!manifest) return false;
+  if (isUnifiedSharedBoth()) {
+    return place === "home" ? !!slotFor("home") : false;
+  }
   const where = String(manifest.where || "both").toLowerCase();
   if (where !== "both" && where !== (place === "lock" ? "lock" : "home")) return false;
   return !!slotFor(place);
 }
 function videosSharePlayer() {
-  if (!manifest) return false;
+  if (!manifest || isUnifiedSharedBoth()) return false;
   if (!wanted("lock") || !wanted("home")) return false;
   const lockSpec = slotFor("lock");
   const homeSpec = slotFor("home");
@@ -1165,16 +1263,38 @@ function videosSharePlayer() {
 // wallpaper is already there the moment the cover sheet starts to move.
 function homeHidesUnderLock(state) {
   if (!shown.home || !manifest) return false;
-  if (videosSharePlayer()) return false;
+  if (videosSharePlayer() || isUnifiedSharedBoth()) return false;
   const current = state || lockState();
   return current.locked && !current.leaving;
 }
 
+function syncLockVisibility(state) {
+  const box = shown.lock;
+  if (!box || !lockTargetIsPosterScene) return;
+  const current = state || lockState();
+  const hide = !current.locked || current.leaving;
+  try { if (!!box.isHidden() !== hide) box.setHidden_(hide); } catch (e) {}
+}
+
 function syncHomeVisibility(state) {
+  const current = state || lockState();
+  syncLockVisibility(current);
   const box = shown.home;
   if (!box) return;
-  const hide = homeHidesUnderLock(state);
+  const hide = homeHidesUnderLock(current);
   try { if (!!box.isHidden() !== hide) box.setHidden_(hide); } catch (e) {}
+  if (isUnifiedSharedBoth()) {
+    const lockedOverlay = current.locked && !current.leaving;
+    if (blurViews.home) {
+      try { if (!!blurViews.home.isHidden() !== lockedOverlay) blurViews.home.setHidden_(lockedOverlay); } catch (e) {}
+    }
+    if (dimViews.home) {
+      const lockSpec = slotFor("lock");
+      const homeSpec = slotFor("home");
+      const targetDim = lockedOverlay ? (lockSpec ? lockSpec.dim : 0) : (homeSpec ? homeSpec.dim : 0);
+      try { dimViews.home.setAlpha_(targetDim); } catch (e) {}
+    }
+  }
 }
 
 function webClass() {
@@ -1228,13 +1348,21 @@ function removeAt(place) {
   shown[place] = null;
   shownKind[place] = null;
   playerLayers[place] = null;
+  blurViews[place] = null;
+  dimViews[place] = null;
+  webLoadMeta[place] = null;
   webPaused[place] = null;
   lastTiltSent[place] = null;
   if (place === "home") {
     homePosterSibling = null;
     homeTargetIsPosterScene = false;
     homeAppliedY = 0;
+    homeLastKidCount = -1;
   } else if (place === "lock") {
+    lockPosterSibling = null;
+    lockTargetIsPosterScene = false;
+    lockAppliedY = 0;
+    lockLastKidCount = -1;
     lockHostIsMainPage = false;
   }
   if (!item) return;
@@ -1281,6 +1409,8 @@ function disposeAllPlayers() {
   loopers.home = null;
   playerRunning.lock = false;
   playerRunning.home = false;
+  playerAppliedRate.lock = 1;
+  playerAppliedRate.home = 1;
   prerollUntil.lock = 0;
   prerollUntil.home = 0;
   if (pLock || lLock) disposeVideoInstance(pLock, lLock);
@@ -1300,6 +1430,7 @@ function teardownActiveViews() {
 function clearVisuals(purgeCache) {
   teardownActiveViews();
   manifest = null;
+  unifiedActive = false;
   playlistIndex = 0;
   playlistChangedAt = 0;
   wasLockedForPlaylist = false;
@@ -1434,21 +1565,21 @@ function prepareVideos() {
   }
 }
 
-function overlayFrame(host, place) {
+function overlayFrame(host, place, target) {
   const size = screenSize();
   let w = size[0], h = size[1];
   // CSCoverSheetView (Lock Screen & Notification Center) can have bounds taller
   // than the display (e.g., 2x screen height for its vertical slide container).
-  // Always pin Lock Screen overlays to the display size so AVPlayerLayer and
-  // WKWebView never zoom in when locking or pulling down Notification Center.
-  if (place === "lock") return [0, 0, w, h];
+  // Always pin classic Lock Screen overlays to the display size so AVPlayerLayer
+  // and WKWebView never zoom in when locking or pulling down Notification Center.
+  if (place === "lock" && !(target && target.isPosterScene)) return [0, 0, w, h];
   try {
     if (host && typeof host.bounds === "function") {
       const b = host.bounds();
       const bw = b ? Number(b[2]) : 0;
       const bh = b ? Number(b[3]) : 0;
-      // Adopt modest Home parallax overscan (<= 25% over screen size), but
-      // ignore multi-screen container/scroll bounds.
+      // Adopt modest Home/Poster parallax overscan (<= 25% over screen size),
+      // but ignore multi-screen container/scroll bounds.
       if (bw > 0 && bh > 0 && bw <= w * 1.25 && bh <= h * 1.25) {
         if (bw > w) w = bw;
         if (bh > h) h = bh;
@@ -1461,6 +1592,10 @@ function overlayFrame(host, place) {
 function syncLockLayout() {
   const view = shown.lock;
   if (!view) return;
+  if (lockTargetIsPosterScene) {
+    syncPosterOverlayLayout("lock");
+    return;
+  }
   const size = screenSize();
   const w = size[0], h = size[1];
   let cur = null;
@@ -1489,17 +1624,86 @@ function syncLockLayout() {
   }
 }
 
+function makePreviewImageView(bounds, spec) {
+  if (!spec || !spec.preview) return null;
+  try {
+    const path = CACHE_BASE + "/" + spec.preview;
+    if (!exists(path)) return null;
+    const imgCls = cls("UIImage");
+    const ivCls = cls("UIImageView");
+    if (!imgCls || !ivCls) return null;
+    const img = typeof imgCls.imageWithContentsOfFile_ === "function"
+      ? imgCls.imageWithContentsOfFile_(path)
+      : null;
+    if (!img) return null;
+    const iv = ivCls.alloc().init();
+    iv.setFrame_(bounds);
+    setFlexibleMask(iv);
+    iv.setUserInteractionEnabled_(false);
+    if (typeof iv.setImage_ === "function") iv.setImage_(img);
+    const fill = String(spec.fill || "fill").toLowerCase();
+    // UIViewContentModeScaleToFill = 0, ScaleAspectFit = 1, ScaleAspectFill = 2
+    const mode = fill === "fit" ? 1 : (fill === "stretch" ? 0 : 2);
+    if (typeof iv.setContentMode_ === "function") iv.setContentMode_(mode);
+    if (typeof iv.setClipsToBounds_ === "function") iv.setClipsToBounds_(true);
+    return iv;
+  } catch (e) { return null; }
+}
+
+function getWebNavDelegate() {
+  if (webNavDelegate) return webNavDelegate;
+  if (typeof newClass !== "function") return null;
+  try {
+    const clsName = "DriftLiveWebNavDelegate";
+    let DelCls = cls(clsName);
+    if (!DelCls) {
+      DelCls = newClass(clsName, "NSObject", {
+        "webViewWebContentProcessDidTerminate:": function (self, webView) {
+          try {
+            for (const place of ["lock", "home"]) {
+              if (shownKind[place] === "web" && sameView(shown[place], webView)) {
+                const meta = webLoadMeta[place];
+                if (meta) {
+                  webView.loadFileURL_allowingReadAccessToURL_(
+                    cls("NSURL").fileURLWithPath_(meta.entry),
+                    cls("NSURL").fileURLWithPath_(meta.root)
+                  );
+                } else if (typeof webView.reload === "function") {
+                  webView.reload();
+                }
+                webPaused[place] = null;
+                say("webRecover", "reloaded " + place + " web view after WebContent termination");
+                break;
+              }
+            }
+          } catch (e) {}
+        }
+      });
+    }
+    if (DelCls) webNavDelegate = DelCls.alloc().init();
+  } catch (e) { webNavDelegate = null; }
+  return webNavDelegate;
+}
+
 function attachVideo(host, place, frame, target, spec) {
   const p = players[place];
   if (!p) return;
   const bounds = [0, 0, frame[2], frame[3]];
+  const isPosterLock = place === "lock" && !!(target && target.isPosterScene);
+  const unifiedShared = place === "home" && isUnifiedSharedBoth();
+  const lockSpec = unifiedShared ? slotFor("lock") : null;
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
-  if (place === "lock") setFixedMask(box);
+  if (place === "lock" && !isPosterLock) setFixedMask(box);
   else setFlexibleMask(box);
   box.setTag_(TAG);
   box.setUserInteractionEnabled_(false);
   try { box.setBackgroundColor_(cls("UIColor").blackColor()); } catch (e) {}
+
+  // Place a zero-flash preview frame underneath AVPlayerLayer when available
+  // so cold starts and playlist switches show frame 0 immediately while decoding.
+  const previewView = makePreviewImageView(bounds, spec);
+  if (previewView) box.addSubview_(previewView);
 
   const layer = cls("AVPlayerLayer").alloc().init();
   layer.setPlayer_(p);
@@ -1507,19 +1711,22 @@ function attachVideo(host, place, frame, target, spec) {
   layer.setVideoGravity_(GRAVITY[String(spec.fill || "fill").toLowerCase()] || GRAVITY.fill);
   box.layer().addSublayer_(layer);
 
+  let blurView = null;
   if (place === "home" && spec.blur > 0) {
-    const blurView = makeBlurOverlay(bounds, spec.blur);
+    blurView = makeBlurOverlay(bounds, spec.blur);
     if (blurView) box.addSubview_(blurView);
   }
 
-  if (spec.dim > 0) {
-    const dim = cls("UIView").alloc().init();
-    dim.setFrame_(bounds);
-    setFlexibleMask(dim);
-    dim.setUserInteractionEnabled_(false);
-    dim.setBackgroundColor_(cls("UIColor").blackColor());
-    dim.setAlpha_(spec.dim);
-    box.addSubview_(dim);
+  let dimView = null;
+  const needsDim = spec.dim > 0 || (unifiedShared && lockSpec && lockSpec.dim > 0);
+  if (needsDim) {
+    dimView = cls("UIView").alloc().init();
+    dimView.setFrame_(bounds);
+    setFlexibleMask(dimView);
+    dimView.setUserInteractionEnabled_(false);
+    dimView.setBackgroundColor_(cls("UIColor").blackColor());
+    dimView.setAlpha_(spec.dim);
+    box.addSubview_(dimView);
   }
 
   // Keep full-bleed square corners (no _displayCornerRadius mask) so the stock
@@ -1532,6 +1739,8 @@ function attachVideo(host, place, frame, target, spec) {
   shown[place] = box;
   shownKind[place] = "video";
   playerLayers[place] = layer;
+  blurViews[place] = blurView;
+  dimViews[place] = dimView;
 }
 
 function attachWeb(host, place, frame, target, spec) {
@@ -1567,8 +1776,11 @@ function attachWeb(host, place, frame, target, spec) {
   } catch (e) {}
 
   const bounds = [0, 0, frame[2], frame[3]];
+  const isPosterLock = place === "lock" && !!(target && target.isPosterScene);
+  const unifiedShared = place === "home" && isUnifiedSharedBoth();
+  const lockSpec = unifiedShared ? slotFor("lock") : null;
   const web = WK.alloc().call("initWithFrame:configuration:", frame, config);
-  if (place === "lock") setFixedMask(web);
+  if (place === "lock" && !isPosterLock) setFixedMask(web);
   else setFlexibleMask(web);
   web.setTag_(TAG);
   web.setUserInteractionEnabled_(!!spec.interactive);
@@ -1580,10 +1792,34 @@ function attachWeb(host, place, frame, target, spec) {
     scroll.setBackgroundColor_(cls("UIColor").clearColor());
     scroll.setContentInsetAdjustmentBehavior_(2);
   }
+  const del = getWebNavDelegate();
+  if (del) {
+    try {
+      if ((!web.respondsToSelector_ || web.respondsToSelector_("setNavigationDelegate:")) &&
+          typeof web.setNavigationDelegate_ === "function") {
+        web.setNavigationDelegate_(del);
+      }
+    } catch (e) {}
+  }
+
+  let blurView = null;
   if (place === "home" && spec.blur > 0) {
-    const blurView = makeBlurOverlay(bounds, spec.blur);
+    blurView = makeBlurOverlay(bounds, spec.blur);
     if (blurView) web.addSubview_(blurView);
   }
+
+  let dimView = null;
+  const needsDim = spec.dim > 0 || (unifiedShared && lockSpec && lockSpec.dim > 0);
+  if (needsDim) {
+    dimView = cls("UIView").alloc().init();
+    dimView.setFrame_(bounds);
+    setFlexibleMask(dimView);
+    dimView.setUserInteractionEnabled_(false);
+    dimView.setBackgroundColor_(cls("UIColor").blackColor());
+    dimView.setAlpha_(spec.dim);
+    web.addSubview_(dimView);
+  }
+
   // Keep full-bleed square corners so the stock wallpaper behind never peeks
   // through the four corners on-screen or in screenshots.
   try { web.setClipsToBounds_(true); } catch (e) {}
@@ -1593,6 +1829,8 @@ function attachWeb(host, place, frame, target, spec) {
   shown[place] = web;
   shownKind[place] = "web";
   playerLayers[place] = null;
+  blurViews[place] = blurView;
+  dimViews[place] = dimView;
   webPaused[place] = null;
   lastTiltSent[place] = null;
 
@@ -1600,6 +1838,7 @@ function attachWeb(host, place, frame, target, spec) {
   const slash = spec.entry.lastIndexOf("/");
   const rootRel = spec.root || (slash > 0 ? spec.entry.substring(0, slash) : "");
   const root = rootRel ? (CACHE_BASE + "/" + rootRel) : CACHE_BASE;
+  webLoadMeta[place] = { entry: entry, root: root };
   try {
     web.loadFileURL_allowingReadAccessToURL_(
       cls("NSURL").fileURLWithPath_(entry),
@@ -1611,13 +1850,27 @@ function attachWeb(host, place, frame, target, spec) {
   }
 }
 
-function clearOrphans(host) {
+function clearOrphans(host, keepView) {
   if (!host) return;
-  for (let i = 0; i < 8; i++) {
-    let old = null;
-    try { old = host.viewWithTag_(TAG); } catch (e) { old = null; }
-    if (!old) break;
-    try { old.removeFromSuperview(); } catch (e) {}
+  try {
+    const kids = host.subviews() || [];
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const child = kids[i];
+      if (keepView && sameView(child, keepView)) continue;
+      let tag = 0;
+      try { tag = typeof child.tag === "function" ? Number(child.tag()) || 0 : Number(child._tag) || 0; } catch (e) {}
+      if (tag === TAG) {
+        try { child.removeFromSuperview(); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+  if (!keepView) {
+    for (let i = 0; i < 8; i++) {
+      let old = null;
+      try { old = host.viewWithTag_(TAG); } catch (e) { old = null; }
+      if (!old) break;
+      try { old.removeFromSuperview(); } catch (e) {}
+    }
   }
 }
 
@@ -1630,18 +1883,26 @@ function attach(place) {
     say(place, "no " + place + " screen view found yet");
     return;
   }
-  // Remove what an earlier run left.
-  clearOrphans(host);
-  const frame = overlayFrame(host, place);
+  // Remove what an earlier run left without disturbing the sibling slot when
+  // Lock and Home both live inside _SBWallpaperSecureWindow.
+  const other = place === "lock" ? shown.home : shown.lock;
+  clearOrphans(host, other);
+  const frame = overlayFrame(host, place, target);
   if (spec.kind === "video") attachVideo(host, place, frame, target, spec);
   else attachWeb(host, place, frame, target, spec);
   if (place === "lock") {
     lockHostIsMainPage = false;
+    lockPosterSibling = target.isPosterScene ? (target.above || null) : null;
+    lockTargetIsPosterScene = !!target.isPosterScene;
+    lockAppliedY = 0;
+    lockLastKidCount = -1;
+    syncLockVisibility();
     syncLockLayout();
   } else if (place === "home") {
     homePosterSibling = target.above || null;
     homeTargetIsPosterScene = !!target.isPosterScene;
     homeAppliedY = 0;
+    homeLastKidCount = -1;
     syncHomeVisibility();
     syncHomeLayout();
   }
@@ -1680,13 +1941,14 @@ function lockState() {
   return { locked: true, leaving: false };
 }
 
-function syncWebPlayback(state) {
+function syncWebPlayback(state, screenOnOverride) {
   if (!manifest) return;
   if (shownKind.lock !== "web" && shownKind.home !== "web") return;
   const current = state || lockState();
   const smart = smartPauseEnabled();
-  const awakePower = powerAwake();
+  const awakePower = powerAwake(screenOnOverride);
   const frontApp = (smart && !current.locked) ? frontAppBundle() : null;
+  const unifiedShared = isUnifiedSharedBoth();
 
   for (const place of ["lock", "home"]) {
     const web = shownKind[place] === "web" ? shown[place] : null;
@@ -1694,14 +1956,30 @@ function syncWebPlayback(state) {
     let viewVisible = true;
     try { viewVisible = !web.isHidden(); } catch (e) { viewVisible = true; }
     let shouldRun = false;
-    if (place === "lock") {
+    if (unifiedShared && place === "home") {
+      shouldRun = viewVisible && awakePower && (current.locked || !frontApp);
+    } else if (place === "lock") {
       shouldRun = viewVisible && awakePower && current.locked;
     } else {
       shouldRun = viewVisible && awakePower && (!current.locked || current.leaving) && !frontApp;
     }
     const wantPaused = !shouldRun;
     if (webPaused[place] === wantPaused) continue;
+    const wasPaused = webPaused[place] === true;
     webPaused[place] = wantPaused;
+    // Recover from background WebContent process jetsam kills on resume.
+    if (!wantPaused && wasPaused) {
+      try {
+        if (typeof web.URL === "function" && !web.URL() && webLoadMeta[place]) {
+          const meta = webLoadMeta[place];
+          web.loadFileURL_allowingReadAccessToURL_(
+            cls("NSURL").fileURLWithPath_(meta.entry),
+            cls("NSURL").fileURLWithPath_(meta.root)
+          );
+          say("webRecover", "reloaded " + place + " web view after empty URL");
+        }
+      } catch (e) {}
+    }
     evaluateJS(web, "window.driftSetPaused&&window.driftSetPaused(" + (wantPaused ? "true" : "false") + ")");
     suspendWebMedia(web, wantPaused);
   }
@@ -1722,15 +2000,30 @@ function drivePlayer(place, p, spec, shouldRun) {
   // make it mix first so the loop never interrupts music or a PiP video.
   mixAudioSession();
   const rate = spec ? spec.rate : 1;
-  if (!playerRunning[place] || rate === 1) {
-    p.play();
+  let stalled = false;
+  if (playerRunning[place] && typeof p.rate === "function") {
+    try {
+      const actual = Number(p.rate());
+      if (Number.isFinite(actual) && actual <= 0) stalled = true;
+    } catch (e) {}
   }
-  if (rate !== 1) {
+  if (!playerRunning[place] || stalled) {
+    p.play();
+    if (rate !== 1) {
+      try {
+        if (!p.respondsToSelector_ || p.respondsToSelector_("setRate:")) {
+          if (typeof p.setRate_ === "function") p.setRate_(rate);
+        }
+      } catch (e) {}
+    }
+    playerAppliedRate[place] = rate;
+  } else if (Math.abs((playerAppliedRate[place] || 1) - rate) > 1e-6) {
     try {
       if (!p.respondsToSelector_ || p.respondsToSelector_("setRate:")) {
         if (typeof p.setRate_ === "function") p.setRate_(rate);
       }
     } catch (e) {}
+    playerAppliedRate[place] = rate;
   }
   playerRunning[place] = true;
   // Deadman pause while running: if the display goes dark and ticks stop,
@@ -1738,16 +2031,29 @@ function drivePlayer(place, p, spec, shouldRun) {
   p.call("performSelector:withObject:afterDelay:", "pause", null, 3);
 }
 
-function playOrPause(state) {
+function playOrPause(state, screenOnOverride) {
   if (!manifest) return;
   const current = state || lockState();
-  syncWebPlayback(current);
+  syncWebPlayback(current, screenOnOverride);
   if (!players.lock && !players.home) return;
 
   const smart = smartPauseEnabled();
-  const awakePower = powerAwake();
+  const awakePower = powerAwake(screenOnOverride);
   const frontApp = (smart && !current.locked) ? frontAppBundle() : null;
   const nowMs = Date.now();
+
+  if (isUnifiedSharedBoth() && players.home) {
+    let visible = false;
+    if (shown.home) {
+      try { visible = !shown.home.isHidden(); } catch (e) { visible = true; }
+    }
+    const awake = awakePower && (current.locked || !frontApp);
+    let run = visible && awake;
+    if (run) prerollUntil.home = 0;
+    else if (awake && nowMs < prerollUntil.home) run = true;
+    drivePlayer("home", players.home, slotFor("home"), run);
+    return;
+  }
 
   if (videosSharePlayer() && players.lock && players.lock === players.home) {
     // Shared player follows whichever overlay is in front. While the cover
@@ -1765,6 +2071,7 @@ function playOrPause(state) {
     else if (awake && nowMs < prerollUntil.lock) run = true;
     drivePlayer("lock", players.lock, slotFor("lock"), run);
     playerRunning.home = playerRunning.lock;
+    playerAppliedRate.home = playerAppliedRate.lock;
     return;
   }
 
@@ -1805,13 +2112,15 @@ function clampTilt(value) {
   const number = Number(value) || 0;
   return Math.max(-1, Math.min(1, number));
 }
-function tiltTarget(state) {
+function tiltTarget(state, screenOnOverride) {
   if (!on || !manifest) return null;
-  if (!screenIsOn() || lowPowerMode() || thermalThrottled() || lowBatteryPaused()) return null;
+  const onScreen = screenOnOverride === undefined ? screenIsOn() : !!screenOnOverride;
+  if (!onScreen || lowPowerMode() || thermalThrottled() || lowBatteryPaused()) return null;
   const current = state || lockState();
   if (!current.locked && frontAppBundle()) return null;
-  const lockedOverlay = current.locked && !current.leaving;
-  const place = lockedOverlay ? "lock" : "home";
+  const place = isUnifiedSharedBoth()
+    ? "home"
+    : ((current.locked && !current.leaving) ? "lock" : "home");
   if (!slotTiltEnabled(place)) return null;
   const web = shownKind[place] === "web" ? shown[place] : null;
   if (!web) return null;
@@ -1873,6 +2182,7 @@ function startTiltMotion() {
 }
 function stopTilt() {
   stopTiltLoop();
+  cachedTiltTarget = null;
   lastTiltSent.lock = null;
   lastTiltSent.home = null;
   if (!tiltRunning && !tiltMode) return;
@@ -1888,8 +2198,9 @@ function stopTilt() {
   tiltY = 0;
   tiltRetryAt = 0;
 }
-function syncTilt(state) {
-  const target = tiltTarget(state);
+function syncTilt(state, screenOnOverride) {
+  const target = tiltTarget(state, screenOnOverride);
+  cachedTiltTarget = target;
   if (!target) {
     stopTilt();
     return false;
@@ -1927,8 +2238,10 @@ function evaluateTilt(web, x, y) {
   evaluateJS(web, "window.driftTilt&&window.driftTilt(" + x + "," + y + ")");
 }
 function tiltTick() {
-  const target = tiltTarget();
-  if (!target) { stopTilt(); return; }
+  // Use the target cached by hooks and the 1 s tick instead of polling
+  // backlight/LPM/thermal/battery/frontApp across the bridge 20 times/sec.
+  const target = on ? cachedTiltTarget : null;
+  if (!target || shown[target.place] !== target.view) { stopTilt(); return; }
   if (!tiltRunning) {
     if (Date.now() < tiltRetryAt) return;
     if (!startTiltMotion()) { tiltRetryAt = Date.now() + 5000; return; }
@@ -1969,14 +2282,6 @@ function update() {
       const view = shown[place];
       if (isViewMounted(place, view)) {
         if (place === "lock") {
-          if (!lockHostIsMainPage) {
-            const better = lockTarget();
-            if (better && better.isMainPage) {
-              removeAt("lock");
-              attach("lock");
-              continue;
-            }
-          }
           syncLockLayout();
         } else if (place === "home") {
           syncHomeLayout();
@@ -2077,6 +2382,7 @@ function loadManifest(raw) {
 
   const toStage = [];
   const seenStage = {};
+  const optionalStage = [];
   const keepFiles = [];
   function addStageFile(p) {
     if (!isSafeRelPath(p)) {
@@ -2089,6 +2395,14 @@ function loadManifest(raw) {
       keepFiles.push(p);
     }
     return true;
+  }
+  function addOptionalFile(p) {
+    if (!p || !isSafeRelPath(p)) return;
+    if (!seenStage[p]) {
+      seenStage[p] = true;
+      optionalStage.push(p);
+      keepFiles.push(p);
+    }
   }
   function addKeepRoot(p) {
     if (p === undefined || p === null || p === "") return true;
@@ -2103,6 +2417,7 @@ function loadManifest(raw) {
     if (!slot || typeof slot !== "object") return true;
     if (slot.entry && !addStageFile(slot.entry)) return false;
     if (!addKeepRoot(slot.root)) return false;
+    addOptionalFile(slot.preview);
     if (Array.isArray(slot.files)) {
       for (const f of slot.files) {
         if (!addStageFile(f)) return false;
@@ -2118,6 +2433,7 @@ function loadManifest(raw) {
   }
   if (parsed.entry && !addStageFile(parsed.entry)) return false;
   if (!addKeepRoot(parsed.root)) return false;
+  addOptionalFile(parsed.preview);
   if (parsed.homeSlot && typeof parsed.homeSlot === "object") {
     if (!collectSlotFiles(parsed.homeSlot)) return false;
   }
@@ -2141,6 +2457,9 @@ function loadManifest(raw) {
       return false;
     }
   }
+  for (const file of optionalStage) {
+    try { stageFile(base + "/" + file, CACHE_BASE + "/" + file); } catch (e) {}
+  }
   if (parsed.clips && typeof parsed.clips === "object") {
     if (typeof parsed.clips.unlock === "string") keepFiles.push(parsed.clips.unlock);
     if (typeof parsed.clips.lock === "string") keepFiles.push(parsed.clips.lock);
@@ -2149,6 +2468,7 @@ function loadManifest(raw) {
 
   manifest = parsed;
   manifest._files = toStage;
+  unifiedActive = !!(boolFlag(parsed.unifiedLayer) && posterSceneTarget());
   playlistChangedAt = Date.now();
   wasLockedForPlaylist = !!lockState().locked;
   if (hasPlaylist(manifest)) {
@@ -2166,7 +2486,7 @@ function loadManifest(raw) {
   const kindSummary = lockSpec && homeSpec && lockSpec.kind !== homeSpec.kind
     ? (lockSpec.kind + "+" + homeSpec.kind)
     : String((lockSpec && lockSpec.kind) || (homeSpec && homeSpec.kind) || parsed.kind);
-  say("apply", String(parsed.title || "wallpaper") + " (" + kindSummary + ")");
+  say("apply", String(parsed.title || "wallpaper") + " (" + kindSummary + (unifiedActive ? ", unified" : "") + ")");
   update();
   return true;
 }
@@ -2338,18 +2658,36 @@ function tick() {
     }
 
     const state = lockState();
-    if (!syncPlaylist(state)) {
+    // If unified layer was requested before PosterBoard finished coming up,
+    // upgrade cleanly once _SBWallpaperSecureWindow is available.
+    if (manifest && unifiedRequested() && !unifiedActive && posterSceneTarget()) {
+      unifiedActive = true;
+      teardownActiveViews();
+      prepareVideos();
+      if (!players.lock && !players.home) restoreAudioSession();
       update();
       syncHomeVisibility(state);
-      playOrPause(state);
-      syncTilt(state);
+      playOrPause(state, screenOnNow);
+      syncTilt(state, screenOnNow);
+      return;
+    }
+    if (!syncPlaylist(state)) {
+      const coveredByApp = smart && !state.locked && !!frontAppBundle();
+      const alreadyMounted = (!wanted("lock") || isViewMounted("lock", shown.lock)) &&
+        (!wanted("home") || isViewMounted("home", shown.home));
+      if (!(coveredByApp && alreadyMounted)) {
+        update();
+      }
+      syncHomeVisibility(state);
+      playOrPause(state, screenOnNow);
+      syncTilt(state, screenOnNow);
     }
   } catch (e) {
     say("tick", "failed: " + e);
   }
 }
 
-log("DriftLive 1.2.2: start on", device.model, "iOS", device.system);
+log("DriftLive 1.3.0: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
