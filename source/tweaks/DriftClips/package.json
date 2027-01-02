@@ -1,7 +1,7 @@
 {
   "id": "io.github.justaiden9.driftclips",
   "name": "Drift Clips",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "Aiden",
   "section": "Lock Screen",
   "description": "Optional one-shot wake and lock transition videos for Drift wallpapers, played over the Drift live loop when unlocking and locking.",

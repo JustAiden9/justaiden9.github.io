@@ -62,6 +62,7 @@ let lockHostIsMainPage = false;
 let lastHookStateKey = "";
 const shown = { lock: null, home: null };
 const shownKind = { lock: null, home: null };
+const playerLayers = { lock: null, home: null };
 const webPaused = { lock: null, home: null };
 const lastTiltSent = { lock: null, home: null };
 const said = {};
@@ -300,6 +301,12 @@ function setFlexibleMask(view) {
   try {
     if (view.respondsToSelector_ && !view.respondsToSelector_("setAutoresizingMask:")) return;
     if (typeof view.setAutoresizingMask_ === "function") view.setAutoresizingMask_(18);
+  } catch (e) {}
+}
+function setFixedMask(view) {
+  try {
+    if (view.respondsToSelector_ && !view.respondsToSelector_("setAutoresizingMask:")) return;
+    if (typeof view.setAutoresizingMask_ === "function") view.setAutoresizingMask_(0);
   } catch (e) {}
 }
 
@@ -1220,6 +1227,7 @@ function removeAt(place) {
   const kind = shownKind[place];
   shown[place] = null;
   shownKind[place] = null;
+  playerLayers[place] = null;
   webPaused[place] = null;
   lastTiltSent[place] = null;
   if (place === "home") {
@@ -1426,17 +1434,59 @@ function prepareVideos() {
   }
 }
 
-function overlayFrame(host) {
+function overlayFrame(host, place) {
   const size = screenSize();
   let w = size[0], h = size[1];
+  // CSCoverSheetView (Lock Screen & Notification Center) can have bounds taller
+  // than the display (e.g., 2x screen height for its vertical slide container).
+  // Always pin Lock Screen overlays to the display size so AVPlayerLayer and
+  // WKWebView never zoom in when locking or pulling down Notification Center.
+  if (place === "lock") return [0, 0, w, h];
   try {
     if (host && typeof host.bounds === "function") {
       const b = host.bounds();
-      if (b && Number(b[2]) > w) w = Number(b[2]);
-      if (b && Number(b[3]) > h) h = Number(b[3]);
+      const bw = b ? Number(b[2]) : 0;
+      const bh = b ? Number(b[3]) : 0;
+      // Adopt modest Home parallax overscan (<= 25% over screen size), but
+      // ignore multi-screen container/scroll bounds.
+      if (bw > 0 && bh > 0 && bw <= w * 1.25 && bh <= h * 1.25) {
+        if (bw > w) w = bw;
+        if (bh > h) h = bh;
+      }
     }
   } catch (e) {}
   return [0, 0, w, h];
+}
+
+function syncLockLayout() {
+  const view = shown.lock;
+  if (!view) return;
+  const size = screenSize();
+  const w = size[0], h = size[1];
+  let cur = null;
+  try { cur = typeof view.frame === "function" ? view.frame() : null; } catch (e) {}
+  const needsFrame = !cur ||
+    Math.abs(Number(cur[0]) || 0) > 0.5 ||
+    Math.abs(Number(cur[1]) || 0) > 0.5 ||
+    Math.abs((Number(cur[2]) || 0) - w) > 0.5 ||
+    Math.abs((Number(cur[3]) || 0) - h) > 0.5;
+  if (needsFrame) {
+    try { view.setFrame_([0, 0, w, h]); } catch (e) {}
+  }
+  const layer = playerLayers.lock;
+  if (layer) {
+    let lf = null;
+    try { lf = typeof layer.frame === "function" ? layer.frame() : null; } catch (e) {}
+    const needsLayer = needsFrame || (lf && (
+      Math.abs(Number(lf[0]) || 0) > 0.5 ||
+      Math.abs(Number(lf[1]) || 0) > 0.5 ||
+      Math.abs((Number(lf[2]) || 0) - w) > 0.5 ||
+      Math.abs((Number(lf[3]) || 0) - h) > 0.5
+    ));
+    if (needsLayer) {
+      try { layer.setFrame_([0, 0, w, h]); } catch (e) {}
+    }
+  }
 }
 
 function attachVideo(host, place, frame, target, spec) {
@@ -1445,7 +1495,8 @@ function attachVideo(host, place, frame, target, spec) {
   const bounds = [0, 0, frame[2], frame[3]];
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
-  setFlexibleMask(box);
+  if (place === "lock") setFixedMask(box);
+  else setFlexibleMask(box);
   box.setTag_(TAG);
   box.setUserInteractionEnabled_(false);
   try { box.setBackgroundColor_(cls("UIColor").blackColor()); } catch (e) {}
@@ -1480,6 +1531,7 @@ function attachVideo(host, place, frame, target, spec) {
   insertOverlay(box, host, place, target);
   shown[place] = box;
   shownKind[place] = "video";
+  playerLayers[place] = layer;
 }
 
 function attachWeb(host, place, frame, target, spec) {
@@ -1516,7 +1568,8 @@ function attachWeb(host, place, frame, target, spec) {
 
   const bounds = [0, 0, frame[2], frame[3]];
   const web = WK.alloc().call("initWithFrame:configuration:", frame, config);
-  setFlexibleMask(web);
+  if (place === "lock") setFixedMask(web);
+  else setFlexibleMask(web);
   web.setTag_(TAG);
   web.setUserInteractionEnabled_(!!spec.interactive);
   web.setOpaque_(false);
@@ -1539,6 +1592,7 @@ function attachWeb(host, place, frame, target, spec) {
   insertOverlay(web, host, place, target);
   shown[place] = web;
   shownKind[place] = "web";
+  playerLayers[place] = null;
   webPaused[place] = null;
   lastTiltSent[place] = null;
 
@@ -1578,11 +1632,12 @@ function attach(place) {
   }
   // Remove what an earlier run left.
   clearOrphans(host);
-  const frame = overlayFrame(host);
+  const frame = overlayFrame(host, place);
   if (spec.kind === "video") attachVideo(host, place, frame, target, spec);
   else attachWeb(host, place, frame, target, spec);
   if (place === "lock") {
     lockHostIsMainPage = false;
+    syncLockLayout();
   } else if (place === "home") {
     homePosterSibling = target.above || null;
     homeTargetIsPosterScene = !!target.isPosterScene;
@@ -1913,12 +1968,16 @@ function update() {
       if (!wanted(place)) { removeAt(place); continue; }
       const view = shown[place];
       if (isViewMounted(place, view)) {
-        if (place === "lock" && !lockHostIsMainPage) {
-          const better = lockTarget();
-          if (better && better.isMainPage) {
-            removeAt("lock");
-            attach("lock");
+        if (place === "lock") {
+          if (!lockHostIsMainPage) {
+            const better = lockTarget();
+            if (better && better.isMainPage) {
+              removeAt("lock");
+              attach("lock");
+              continue;
+            }
           }
+          syncLockLayout();
         } else if (place === "home") {
           syncHomeLayout();
         }
@@ -2134,6 +2193,7 @@ function coverSheetChanged(force) {
     lastHookStateKey = (state.locked ? "1" : "0") + "|" + (state.leaving ? "1" : "0") + "|" + front + "|" + playlistIndex;
     return;
   }
+  try { syncLockLayout(); } catch (e) {}
   try { syncHomeVisibility(state); } catch (e) {}
   try { playOrPause(state); } catch (e) {}
   try { syncTilt(state); } catch (e) {}
@@ -2289,7 +2349,7 @@ function tick() {
   }
 }
 
-log("DriftLive 1.2.1: start on", device.model, "iOS", device.system);
+log("DriftLive 1.2.2: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
