@@ -120,6 +120,18 @@ function screenSize() {
   const b = cls("UIScreen").mainScreen().bounds();
   return [b[2], b[3]];
 }
+function overlayFrame(host) {
+  const size = screenSize();
+  let w = size[0], h = size[1];
+  try {
+    if (host && typeof host.bounds === "function") {
+      const b = host.bounds();
+      if (b && Number(b[2]) > w) w = Number(b[2]);
+      if (b && Number(b[3]) > h) h = Number(b[3]);
+    }
+  } catch (e) {}
+  return [0, 0, w, h];
+}
 function setFlexibleMask(view) {
   try {
     if (view.respondsToSelector_ && !view.respondsToSelector_("setAutoresizingMask:")) return;
@@ -541,19 +553,22 @@ function playClip(kind) {
     try { player.call("insertItem:afterItem:", item, null); } catch (e) {}
     whenGone(player, "pause", 0);
 
-    const size = screenSize();
-    const frame = [0, 0, size[0], size[1]];
+    const parent = (drift && typeof drift.superview === "function" && drift.superview()) || host;
+    const frame = overlayFrame(parent);
+    const bounds = [0, 0, frame[2], frame[3]];
     box = cls("UIView").alloc().init();
     box.setFrame_(frame);
     setFlexibleMask(box);
     box.setTag_(TAG);
     box.setUserInteractionEnabled_(false);
+    try { box.setBackgroundColor_(cls("UIColor").blackColor()); } catch (e) {}
     const layer = cls("AVPlayerLayer").alloc().init();
     layer.setPlayer_(player);
-    layer.setFrame_(frame);
+    layer.setFrame_(bounds);
     layer.setVideoGravity_(GRAVITY[String(manifest.fill || "fill").toLowerCase()] || GRAVITY.fill);
     box.layer().addSublayer_(layer);
-    try { box.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius()); } catch (e) {}
+    // Keep full-bleed square corners so the stock wallpaper behind never peeks
+    // through the four corners during lock/unlock transitions or screenshots.
     box.setClipsToBounds_(true);
     whenGone(box, "setHidden:", 1);
     if (!insertClipView(host, drift, box)) {
@@ -745,7 +760,7 @@ function tick() {
   }
 }
 
-log("DriftClips 1.1.0: start on", device.model, "iOS", device.system);
+log("DriftClips 1.1.1: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {

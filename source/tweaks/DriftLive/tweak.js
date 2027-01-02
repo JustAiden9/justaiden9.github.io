@@ -1426,29 +1426,44 @@ function prepareVideos() {
   }
 }
 
+function overlayFrame(host) {
+  const size = screenSize();
+  let w = size[0], h = size[1];
+  try {
+    if (host && typeof host.bounds === "function") {
+      const b = host.bounds();
+      if (b && Number(b[2]) > w) w = Number(b[2]);
+      if (b && Number(b[3]) > h) h = Number(b[3]);
+    }
+  } catch (e) {}
+  return [0, 0, w, h];
+}
+
 function attachVideo(host, place, frame, target, spec) {
   const p = players[place];
   if (!p) return;
+  const bounds = [0, 0, frame[2], frame[3]];
   const box = cls("UIView").alloc().init();
   box.setFrame_(frame);
   setFlexibleMask(box);
   box.setTag_(TAG);
   box.setUserInteractionEnabled_(false);
+  try { box.setBackgroundColor_(cls("UIColor").blackColor()); } catch (e) {}
 
   const layer = cls("AVPlayerLayer").alloc().init();
   layer.setPlayer_(p);
-  layer.setFrame_(frame);
+  layer.setFrame_(bounds);
   layer.setVideoGravity_(GRAVITY[String(spec.fill || "fill").toLowerCase()] || GRAVITY.fill);
   box.layer().addSublayer_(layer);
 
   if (place === "home" && spec.blur > 0) {
-    const blurView = makeBlurOverlay(frame, spec.blur);
+    const blurView = makeBlurOverlay(bounds, spec.blur);
     if (blurView) box.addSubview_(blurView);
   }
 
   if (spec.dim > 0) {
     const dim = cls("UIView").alloc().init();
-    dim.setFrame_(frame);
+    dim.setFrame_(bounds);
     setFlexibleMask(dim);
     dim.setUserInteractionEnabled_(false);
     dim.setBackgroundColor_(cls("UIColor").blackColor());
@@ -1456,7 +1471,9 @@ function attachVideo(host, place, frame, target, spec) {
     box.addSubview_(dim);
   }
 
-  try { box.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius()); } catch (e) {}
+  // Keep full-bleed square corners (no _displayCornerRadius mask) so the stock
+  // wallpaper behind never peeks through the four corners on-screen or in
+  // screenshots; the physical display bezel clips the screen itself.
   box.setClipsToBounds_(true);
   animateFadeIn(box);
   whenGone(box, "setHidden:", 1);
@@ -1497,6 +1514,7 @@ function attachWeb(host, place, frame, target, spec) {
     }
   } catch (e) {}
 
+  const bounds = [0, 0, frame[2], frame[3]];
   const web = WK.alloc().call("initWithFrame:configuration:", frame, config);
   setFlexibleMask(web);
   web.setTag_(TAG);
@@ -1510,13 +1528,12 @@ function attachWeb(host, place, frame, target, spec) {
     scroll.setContentInsetAdjustmentBehavior_(2);
   }
   if (place === "home" && spec.blur > 0) {
-    const blurView = makeBlurOverlay(frame, spec.blur);
+    const blurView = makeBlurOverlay(bounds, spec.blur);
     if (blurView) web.addSubview_(blurView);
   }
-  try {
-    web.layer().setCornerRadius_(cls("UIScreen").mainScreen()._displayCornerRadius());
-    web.setClipsToBounds_(true);
-  } catch (e) {}
+  // Keep full-bleed square corners so the stock wallpaper behind never peeks
+  // through the four corners on-screen or in screenshots.
+  try { web.setClipsToBounds_(true); } catch (e) {}
   animateFadeIn(web);
   whenGone(web, "setHidden:", 1);
   insertOverlay(web, host, place, target);
@@ -1561,8 +1578,7 @@ function attach(place) {
   }
   // Remove what an earlier run left.
   clearOrphans(host);
-  const size = screenSize();
-  const frame = [0, 0, size[0], size[1]];
+  const frame = overlayFrame(host);
   if (spec.kind === "video") attachVideo(host, place, frame, target, spec);
   else attachWeb(host, place, frame, target, spec);
   if (place === "lock") {
@@ -2273,7 +2289,7 @@ function tick() {
   }
 }
 
-log("DriftLive 1.2.0: start on", device.model, "iOS", device.system);
+log("DriftLive 1.2.1: start on", device.model, "iOS", device.system);
 tick();
 every(1, tick);
 onSwitch(state => {
