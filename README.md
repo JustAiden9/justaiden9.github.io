@@ -47,22 +47,27 @@ Snowfall (`io.github.justaiden9.snowfall`) renders depth-layered Core Animation 
 
 `source/tweaks/Snowfall/tweak.js` is the tweak. Flakes are drawn with shared cached `UIBezierPath` / `CAShapeLayer` buckets at native display scale inside three rotated depth-band layers. It was tested with `node test-snowfall.cjs` against a mocked jinsb bridge; real SpringBoard delivery still needs a device test.
 
-## Bloom for jinsb · 2.2.0 beta
+## Bloom for jinsb · 2.3.0
 
 An independent notification lighting tweak by Aiden inspired by [Bloom by yandevelop](https://havoc.app/package/bloom). This is a fresh implementation with vector paths and a separate package ID. No original Havoc package assets or previous NewTERM code are included.
 
-### Camera animations
+### Animations
 
-Bloom sends two clusters of translucent discs out from under the camera. Blossom opens three fans of petals with drifting points of light. Halo sweeps the camera outline and top corners. The effects are original interpretations based on the [Havoc gallery](https://havoc.app/package/bloom) and [iDownloadBlog’s coverage](https://www.idownloadblog.com/2024/04/13/bloom/). Timing is approximate. The web preview illustrates different color choices. On the phone your selected color applies to every effect.
+- **Bloom**: mirror-symmetric translucent bokeh discs emerge from underneath the center of the notch (or Dynamic Island), wave outward along the bottom edge, curl up around both corners into the status-bar ears, and float up past the top bezel as they dissipate.
+- **Pulse**: full closed screen outline hugging the exact notch contour and display corners, breathing smoothly twice per pass.
+- **Outline**: a crisp single segment racing clockwise all the way around the screen border and notch.
+- **Symmetric**: splits from the bottom-center of the notch, wraps down both edges until the entire screen border is lit, then retracts cleanly from notch-center to bottom-center.
+- **Contrary**: two opposing 180°-offset arcs orbiting clockwise continuously around the full perimeter.
+- **Blossom** & **Halo**: unfolding floral petals with sparkles, and a glowing notch/corner halo sweep.
 
 ### Install
 
-Already on 2.0? Refresh Sources, update Bloom, restart jinsb and inject again. Existing animation preferences may persist. Choose **Bloom** in Animation. If automatic placement looks off, select Notch or Island under Camera shape.
+Already on 2.2? Refresh Sources, update Bloom, restart jinsb and inject again. Existing animation preferences may persist (legacy `Trace` and `Echo` selections map cleanly to `Symmetric` and `Contrary`). If automatic placement looks off, select Notch or Island under Camera shape.
 
 
 1. Remove or disable the old Bloom 1.0. Add or refresh https://justaiden9.github.io/ in [jinsb](https://github.com/34306/jinsb) under Sources.
 2. Get Bloom by Aiden (io.github.justaiden9.bloom). Enable it, close and reopen jinsb, then tap Inject.
-3. Flip **Flip to test animation** either way. Choose Bloom, Blossom, Halo, Trace, Pulse or Echo and adjust color (including **App Icon** to match the notifying app), time, passes and **Black lock screen**. Line width applies to stroked shapes.
+3. Flip **Flip to test animation** either way. Choose Bloom, Pulse, Outline, Symmetric, Contrary, Blossom or Halo and adjust color (default **App Icon** automatically matches the notifying app), time, passes, line width and **Black lock screen**.
 4. Test a new banner while unlocked and a new alert while locked. Check the jinsb log for the banner and list registration flags. Enable **Log animation triggers** to see which event ran. No message text is read.
 
 ### Verification and limits

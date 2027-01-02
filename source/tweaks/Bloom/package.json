@@ -1,21 +1,21 @@
 {
   "id":"io.github.justaiden9.bloom",
   "name":"Bloom",
-  "version":"2.2.0",
+  "version":"2.3.0",
   "author":"Aiden",
   "section":"Notifications",
-  "description":"Translucent bubbles, unfolding petals or a halo of light appear around the camera with each notification, matching the app color with an optional black lock screen.",
+  "description":"Notification animations faithful to OG Bloom: translucent bubbles waving out from the notch and dissipating up past the top bezel, plus Pulse, Outline, Symmetric, Contrary, Blossom and Halo with App Icon colors and an optional black lock screen.",
   "prefs":[
     {"key":"preview","kind":"switch","title":"Flip to test animation","default":false},
-    {"key":"style","kind":"choice","title":"Animation","options":["Bloom","Blossom","Halo","Trace","Pulse","Echo"],"default":"Bloom"},
+    {"key":"style","kind":"choice","title":"Animation","options":["Bloom","Pulse","Outline","Symmetric","Contrary","Blossom","Halo"],"default":"Bloom"},
     {"key":"camera","kind":"choice","title":"Camera shape","options":["Auto","Notch","Island","Flat"],"default":"Auto"},
-    {"key":"tone","kind":"choice","title":"Light","options":["App Icon","Peach","Ice","Orchid","Citrus","Custom"],"default":"Peach"},
+    {"key":"tone","kind":"choice","title":"Light","options":["App Icon","Peach","Ice","Orchid","Citrus","Custom"],"default":"App Icon"},
     {"key":"custom","kind":"text","title":"Custom hex color","default":"#70F4FF"},
     {"key":"seconds","kind":"slider","title":"Seconds per pass","min":1,"max":4,"step":0.1,"default":2.2},
     {"key":"passes","kind":"slider","title":"Passes","min":1,"max":3,"step":1,"default":1},
-    {"key":"weight","kind":"slider","title":"Line width","min":1,"max":5,"step":0.5,"default":2},
+    {"key":"weight","kind":"slider","title":"Line width","min":1,"max":5,"step":0.5,"default":2.5},
     {"key":"dim","kind":"switch","title":"Black lock screen","default":false},
     {"key":"debug","kind":"switch","title":"Log animation triggers","default":false},
-    {"kind":"note","title":"After injection, change the test switch in either direction. App Icon matches the notifying app's color (test flips cycle sample apps). Black lock screen keeps the Lock Screen pure black during and after locked alerts; tap or unlock to reveal it."}
+    {"kind":"note","title":"After injection, change the test switch in either direction. Animations include Bloom (notch bubbles that sweep into the ears and dissipate up past the top edge), Pulse, Outline, Symmetric, Contrary, Blossom and Halo. App Icon matches the notifying app's color (test flips cycle sample apps). Black lock screen keeps the Lock Screen pure black during and after locked alerts; tap or unlock to reveal it."}
   ]
 }

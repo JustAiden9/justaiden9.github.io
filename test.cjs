@@ -6,9 +6,13 @@ assert.equal(crypto.createHash("sha256").update(file).digest("hex"),entry.sha256
 const pkg = JSON.parse(file);
 assert.equal(pkg.script,fs.readFileSync("source/tweaks/Bloom/tweak.js","utf8"));
 const settings = Object.fromEntries(pkg.prefs.map(p=>[p.key,p.default]));
+assert.equal(settings.style,"Bloom");
+assert.equal(settings.tone,"App Icon");
+
 let time=100000, toggle, change, plays=0, hidden=true, originals=0;
 let lockedState=false, screenOnState=true, winInteractive=false, secured=false;
-let lastDelay=0, dismissHandler=null, mockIconB64=null;
+let clippedRoot=false, lastDelay=0, dismissHandler=null, mockIconB64=null;
+let sublayerCount=0, islandPillFrames=[];
 const hooks=[], timers=[], errors=[], anims=[], events=[], rgbColors=[];
 const stub = new Proxy({}, {get:(_,k)=> (...args)=>{
   if(k==="call") {
@@ -29,9 +33,12 @@ const stub = new Proxy({}, {get:(_,k)=> (...args)=>{
   if(k==="bounds") return [0,0,390,844];
   if(k==="safeAreaInsets") return [47,0,34,0];
   if(k==="_setSecure_") { secured=!!args[0]; return stub; }
+  if(k==="setClipsToBounds_") { clippedRoot=!!args[0]; return stub; }
   if(k==="setUserInteractionEnabled_") { winInteractive=!!args[0]; return stub; }
   if(k==="setHidden_") { hidden=args[0]; if(!hidden) { plays++; events.push("show"); } else events.push("hide"); }
   if(k==="addSubview_") events.push("addSubview");
+  if(k==="addSublayer_") { sublayerCount++; return stub; }
+  if(k==="setFrame_") { if (Array.isArray(args[0]) && args[0][2] === 124 && args[0][3] === 35) islandPillFrames.push(args[0]); return stub; }
   if(k==="addTarget_action_forControlEvents_") { events.push("tapTarget:"+args[1]); return stub; }
   if(k==="base64EncodedStringWithOptions_") return mockIconB64;
   if(k==="colorWithRed_green_blue_alpha_") { rgbColors.push(args.slice(0,3)); return stub; }
@@ -53,17 +60,48 @@ const env={
   log:(...args)=>{if(args.join(" ").includes("error")) errors.push(args)}
 };
 vm.runInNewContext(pkg.script,env);
-for(const style of ["Trace","Echo","Pulse"]){
+
+// ---- OG Border animations (Pulse, Outline, Symmetric, Contrary + legacy aliases) ----
+const expectedBorderCounts = { Pulse: 1, Outline: 1, Symmetric: 2, Contrary: 2, Trace: 2, Echo: 2 };
+for(const style of Object.keys(expectedBorderCounts)){
   for(const [w,h] of [[390,844],[430,932],[844,390]]){
-    const paths=env.lightPaths(w,h,47,w===390,style,2);
-    assert.equal(paths.length,style==="Echo"?6:2);
-    for(const path of paths){
-      assert.ok(path.times.every((t,i,a)=>i===0 || t>a[i-1]));
-      for(const segment of path.path)
-        segment.forEach((v,i)=>assert.ok(v>=0 && v<=(i%2?h:w)));
+    for(const wide of [false, true]){
+      const paths=env.lightPaths(w,h,47,w===390,style,2.5,wide);
+      assert.equal(paths.length,expectedBorderCounts[style],`${style} path count`);
+      for(const path of paths){
+        assert.ok(path.times.every((t,i,a)=>i===0 || t>a[i-1]),`${style} times strictly increasing`);
+        assert.equal(path.times[0],0);
+        assert.equal(path.times.at(-1),1);
+        assert.equal(path.opacity[0],0);
+        assert.equal(path.opacity.at(-1),0);
+        if(path.start){
+          assert.equal(path.start.length,path.times.length);
+          assert.equal(path.end.length,path.times.length);
+          for(let i=0;i<path.start.length;i++){
+            assert.ok(path.start[i]>=0 && path.start[i]<=1);
+            assert.ok(path.end[i]>=0 && path.end[i]<=1);
+            assert.ok(path.end[i]>=path.start[i]);
+          }
+        }
+        for(const segment of path.path)
+          segment.forEach((v,i)=>assert.ok(v>=0 && v<=(i%2?h:w),`${style} out of bounds: ${v}`));
+      }
+      // Contrary arcs must stay exactly 180° (0.25 of 2-lap path) apart at every keyframe.
+      if(style==="Contrary" || style==="Echo"){
+        for(let i=0;i<paths[0].start.length;i++){
+          assert.ok(Math.abs((paths[1].start[i]-paths[0].start[i]) - 0.25) < 1e-9);
+          assert.ok(Math.abs((paths[1].end[i]-paths[0].end[i]) - 0.25) < 1e-9);
+        }
+      }
+      // Symmetric must fill 100% of the perimeter before retracting from notch center.
+      if(style==="Symmetric" || style==="Trace"){
+        assert.ok(paths[0].end.includes(1) && paths[0].start[2] === 0);
+        assert.equal(paths[0].start.at(-1), 1);
+      }
     }
   }
 }
+
 function receive(index,id,age=0,bundleId="com.apple.MobileSMS"){
   const request={call(key){
     if(key==="respondsToSelector:") return true;
@@ -76,7 +114,7 @@ function receive(index,id,age=0,bundleId="com.apple.MobileSMS"){
 }
 receive(0,"A"); receive(1,"A"); receive(1,"B"); receive(1,"old",30);
 assert.equal(timers.length,1);
-timers.shift()(); assert.equal(plays,1); assert.equal(secured,true);
+timers.shift()(); assert.equal(plays,1); assert.equal(secured,true); assert.equal(clippedRoot,true);
 time+=1000; receive(1,"A"); receive(1,"C");
 assert.equal(timers.length,2);
 timers.pop()(); timers.shift()(); assert.equal(hidden,false);
@@ -84,22 +122,46 @@ toggle(false); assert.equal(hidden,true); timers.shift()();
 toggle(true); settings.preview=true; change(); timers.shift()();
 assert.equal(plays,3); timers.shift()(); assert.equal(hidden,true);
 assert.equal(originals,6); assert.deepEqual(errors,[]);
-console.log("Package, geometry, event forwarding, coalescing, preview and cleanup passed.");
-assert.equal(settings.style,"Bloom");
+console.log("Package, border geometry, event forwarding, coalescing, preview and cleanup passed.");
+
+// ---- Camera effects (Bloom OG notch wave, Blossom, Halo) ----
 for (const style of ["Bloom","Blossom","Halo"]) {
   for (const camera of ["Island","Notch","Flat"]) {
-    const parts=env.cameraArt(390,camera,style,2);
-    assert.equal(parts.length,{Bloom:20,Blossom:12,Halo:4}[style]);
-    for(const part of parts) {
-      assert.ok(part.times.every((t,i,a)=>!i || t>a[i-1]));
-      assert.equal(part.times.at(-1),1);
-      for (const values of Object.values(part.tracks)){
-        assert.equal(values.length,part.times.length);
-        assert.ok(values.every(Number.isFinite));
+    for (const wide of [false, true]) {
+      const parts=env.cameraArt(390,camera,style,2.5,wide);
+      assert.equal(parts.length,{Bloom:24,Blossom:12,Halo:4}[style]);
+      const { nh } = env.notchMetrics(390, camera, wide);
+      for(let pi=0; pi<parts.length; pi++) {
+        const part = parts[pi];
+        assert.ok(part.times.every((t,i,a)=>!i || t>a[i-1]),`${style}/${camera} times monotonic`);
+        assert.equal(part.times[0],0);
+        assert.equal(part.times.at(-1),1);
+        for (const values of Object.values(part.tracks)){
+          assert.equal(values.length,part.times.length);
+          assert.ok(values.every(Number.isFinite));
+        }
+        assert.equal(part.tracks.opacity[0],0);
+        assert.equal(part.tracks.opacity.at(-1),0);
+        if (style === "Bloom") {
+          // Starts at center beneath notch, sweeps outward past notch corner into ear,
+          // and dissipates UP past the top bezel (final y < 0).
+          assert.equal(part.tracks["position.x"][0], 195);
+          assert.ok(Math.abs(part.tracks["position.x"].at(-1) - 195) > nh, "Bloom sweeps past notch corner into ear");
+          assert.ok(part.tracks["position.y"].at(-1) < 0, "Bloom dissipates up past the top bezel");
+          // Mirror symmetry: even/odd pairs are exact left/right reflections.
+          if (pi % 2 === 1) {
+            const left = parts[pi - 1];
+            assert.deepEqual(part.times, left.times);
+            assert.deepEqual(part.tracks["position.y"], left.tracks["position.y"]);
+            assert.deepEqual(part.tracks.opacity, left.tracks.opacity);
+            for (let k = 0; k < part.times.length; k++) {
+              assert.ok(Math.abs((part.tracks["position.x"][k] + left.tracks["position.x"][k]) - 390) < 1e-9);
+            }
+          }
+        }
       }
-      assert.equal(part.tracks.opacity.at(-1),0);
     }
-    anims.length=0; events.length=0;
+    anims.length=0; events.length=0; islandPillFrames.length=0;
     Object.assign(settings,{style,camera,preview:!settings.preview});
     change(); timers.shift()(); assert.equal(hidden,false);
     assert.ok(anims.length > 0);
@@ -107,11 +169,27 @@ for (const style of ["Bloom","Blossom","Halo"]) {
     const showIdx=events.lastIndexOf("show"), attachIdx=events.lastIndexOf("addSubview");
     assert.ok(showIdx >= 0 && attachIdx === showIdx + 1);
     assert.ok(events.lastIndexOf("addAnimation") < showIdx);
+    if (style === "Bloom" && camera === "Island") {
+      assert.equal(islandPillFrames.length, 1, "Dynamic Island occluder added for Island Bloom");
+    } else {
+      assert.equal(islandPillFrames.length, 0);
+    }
     timers.shift()(); assert.equal(hidden,true);
   }
 }
+
+// Verify all border styles run end-to-end through illuminate() without error.
+for (const style of ["Pulse","Outline","Symmetric","Contrary","Trace","Echo"]) {
+  anims.length=0; events.length=0;
+  Object.assign(settings,{style,camera:"Notch",preview:!settings.preview});
+  change(); timers.shift()(); assert.equal(hidden,false);
+  assert.ok(anims.length > 0);
+  assert.ok(anims.every(a => a.removed === false && a.fillMode === "both"));
+  timers.shift()(); assert.equal(hidden,true);
+}
+settings.style = "Bloom"; settings.camera = "Auto";
 assert.deepEqual(errors,[]);
-console.log("Camera effects and layout variants passed.");
+console.log("Camera effects, OG border styles and layout variants passed.");
 
 // ---- App Icon color matching tests ----
 assert.equal(env.boostAppColor(0.5, 0.5, 0.5), null);
@@ -125,6 +203,7 @@ const domRed = env.dominantRgbFromBytes(env.decodeBase64(whiteRed.toString("base
 assert.ok((domRed >> 16) > 210 && ((domRed >> 8) & 255) < 110);
 assert.equal(env.paletteAppColor("com.apple.MobileSMS"), 0x30D158);
 assert.equal(env.paletteAppColor("com.google.ios.youtube"), 0xFF2828);
+assert.equal(env.paletteAppColor("com.airbnb.app"), 0xFF5A5F);
 assert.equal(env.hashAppColor("com.example.demo"), env.hashAppColor("com.example.demo"));
 
 // Live App Icon mode: palette lookup, live CoreImage icon sampling, and test cycling.

@@ -5,12 +5,12 @@
   {
    "id": "io.github.justaiden9.bloom",
    "name": "Bloom",
-   "version": "2.2.0",
+   "version": "2.3.0",
    "author": "Aiden",
-   "description": "Translucent bubbles, unfolding petals or a halo of light appear around the camera with each notification, matching the app color with an optional black lock screen.",
+   "description": "Notification animations faithful to OG Bloom: translucent bubbles waving out from the notch and dissipating up past the top bezel, plus Pulse, Outline, Symmetric, Contrary, Blossom and Halo with App Icon colors and an optional black lock screen.",
    "section": "Notifications",
-   "file": "packages/io.github.justaiden9.bloom-2.2.0.json",
-   "sha256": "b8db4bcc3388911c25b3fac2db6dd994098296019881a3b3ed623de9325254c2",
+   "file": "packages/io.github.justaiden9.bloom-2.3.0.json",
+   "sha256": "93c0ac580c92bb43d7c2195333035816f3256f6097f1435b6afb86ba76cc3f05",
    "icon": "icons/io.github.justaiden9.bloom.png"
   },
   {

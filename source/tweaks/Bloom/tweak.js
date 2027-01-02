@@ -1,110 +1,275 @@
-// Shared geometry for Core Animation and the web preview. Each path starts
-// near the camera and travels along one half of the display.
-function lightPaths(w, h, radius, notch, style, weight) {
-  const m = w / 2, output = [];
-  for (const sign of [-1, 1]) {
-    const x = d => m + sign * d;
-    for (let i = 0; i < (style === "Echo" ? 3 : 1); i++) {
-      const pad = 3 + weight / 2 + i * 7;
-      const r = Math.max(4, radius - pad), edge = m - pad;
-      const d = notch ? Math.min(84, m * 0.46) : 0;
-      const path = notch
-        ? [[m, 34 + pad], [x(d-20), 34 + pad],
-           [x(d+6), 34+pad, x(d-8), pad, x(d+11), pad]]
-        : [[m,pad]];
-      const a = edge - r;
-      path.push([x(a),pad], [x(edge-.448*r),pad,x(edge),pad+.448*r,x(edge),pad+r],
-        [x(edge),h-pad-r], [x(edge),h-pad-.448*r,x(edge-.448*r),h-pad,x(a),h-pad], [m,h-pad]);
-      const pulse = style === "Pulse";
-      output.push({path, times:[0,.015+i*.075,.19+i*.075,.53+i*.075,.81+i*.075,1],
-        opacity:pulse ? [0,.05,1,.77,.29,0] : [0,0,1,1,.84,0],
-        start:pulse ? null : [0,0,0,.13,.79,1],
-        end:pulse ? null : [0,0,.23,.88,1,1],
-        width:weight*(1-i*.19), strength:1-i*.24});
+// Shared geometry for Core Animation and the web preview.
+const BEZIER_K = 0.55228475;
+
+function notchMetrics(w, format, wide) {
+  const island = format === "Island", flat = format === "Flat";
+  if (flat) return { island: false, flat: true, notch: false, nh: Math.min(w * 0.24, 96), ny: 0 };
+  if (island) return { island: true, flat: false, notch: false, nh: Math.min(w * 0.165, 63), ny: 48 };
+  const nh = wide ? Math.min(104, w * 0.268) : Math.min(81, w * 0.21);
+  const ny = wide ? 30 : 33;
+  return { island: false, flat: false, notch: true, nh, ny };
+}
+
+// Clockwise closed perimeter path hugging the screen corners and exact notch
+// contour. Starts on the left edge at startYFrac and traces `laps` full loops.
+function perimeterPath(w, h, radius, notch, pad, nh, ny, startYFrac, laps) {
+  const cx = w / 2, k = BEZIER_K;
+  const r = Math.max(6, Math.min(radius - pad, (w - 2 * pad) * 0.45, (h - 2 * pad) * 0.45));
+  const yMin = pad + r, yMax = Math.max(yMin, h - pad - r);
+  const startY = yMin + (yMax - yMin) * startYFrac;
+  const path = [[pad, startY]];
+  for (let lap = 0; lap < laps; lap++) {
+    path.push([pad, pad + r]);
+    path.push([pad, pad + r * (1 - k), pad + r * (1 - k), pad, pad + r, pad]);
+    if (notch) {
+      const nx = Math.min(nh + pad, Math.max(16, cx - pad - r - 8));
+      const nBot = ny + pad;
+      const fTop = Math.min(6, Math.max(2, (cx - pad - r - nx) * 0.45));
+      const rBot = Math.min(17, Math.max(4, (nBot - pad - fTop) * 0.88));
+      path.push([cx - nx - fTop, pad]);
+      path.push([cx - nx - fTop * (1 - k), pad, cx - nx, pad + fTop * (1 - k), cx - nx, pad + fTop]);
+      path.push([cx - nx, nBot - rBot]);
+      path.push([cx - nx, nBot - rBot * (1 - k), cx - nx + rBot * (1 - k), nBot, cx - nx + rBot, nBot]);
+      path.push([cx + nx - rBot, nBot]);
+      path.push([cx + nx - rBot * (1 - k), nBot, cx + nx, nBot - rBot * (1 - k), cx + nx, nBot - rBot]);
+      path.push([cx + nx, pad + fTop]);
+      path.push([cx + nx, pad + fTop * (1 - k), cx + nx + fTop * (1 - k), pad, cx + nx + fTop, pad]);
     }
+    path.push([w - pad - r, pad]);
+    path.push([w - pad - r * (1 - k), pad, w - pad, pad + r * (1 - k), w - pad, pad + r]);
+    path.push([w - pad, h - pad - r]);
+    path.push([w - pad, h - pad - r * (1 - k), w - pad - r * (1 - k), h - pad, w - pad - r, h - pad]);
+    path.push([pad + r, h - pad]);
+    path.push([pad + r * (1 - k), h - pad, pad, h - pad - r * (1 - k), pad, h - pad - r]);
+    path.push([pad, startY]);
+  }
+  return path;
+}
+
+// Border animations matching OG Bloom: Pulse, Outline, Symmetric, Contrary.
+// Legacy names ("Trace", "Echo") map cleanly so upgraded prefs never break.
+function lightPaths(w, h, radius, notch, style, weight, wide) {
+  const mode = style === "Trace" ? "Symmetric" : style === "Echo" ? "Contrary" : style;
+  const cx = w / 2, k = BEZIER_K;
+  const pad = 2.5 + weight / 2;
+  const r = Math.max(6, Math.min(radius - pad, (w - 2 * pad) * 0.45, (h - 2 * pad) * 0.45));
+  const { nh, ny } = notchMetrics(w, notch ? "Notch" : "Flat", wide);
+
+  if (mode === "Pulse") {
+    // Full closed perimeter breathing smoothly twice per pass.
+    const path = perimeterPath(w, h, radius, notch, pad, nh, ny, 0.5, 1);
+    return [{
+      path,
+      times: [0, 0.12, 0.24, 0.36, 0.48, 0.60, 0.72, 0.86, 1],
+      opacity: [0, 0.55, 0.94, 0.58, 0.26, 0.64, 1, 0.48, 0],
+      start: null, end: null, width: weight, strength: 1
+    }];
+  }
+
+  if (mode === "Outline") {
+    // Single constant-length beam racing clockwise around the full perimeter.
+    const path = perimeterPath(w, h, radius, notch, pad, nh, ny, 0.80, 2);
+    const seg = 0.072; // ~14.4% of one full perimeter lap
+    const times = [0, 0.08, 0.92, 1];
+    return [{
+      path, times,
+      opacity: [0, 1, 1, 0],
+      start: times.map(t => t * 0.5),
+      end: times.map(t => t * 0.5 + seg),
+      width: weight, strength: 1
+    }];
+  }
+
+  if (mode === "Contrary") {
+    // Two opposing 180-degree-offset arcs orbiting clockwise continuously.
+    const path = perimeterPath(w, h, radius, notch, pad, nh, ny, 0.14, 2);
+    const seg = 0.11; // ~22% of one full perimeter lap per arc
+    const times = [0, 0.08, 0.92, 1];
+    return [0, 0.25].map(phase => ({
+      path, times,
+      opacity: [0, 1, 1, 0],
+      start: times.map(t => phase + t * 0.5),
+      end: times.map(t => phase + t * 0.5 + seg),
+      width: weight, strength: 1
+    }));
+  }
+
+  // Symmetric: splits from bottom-center of notch down both halves to meet at
+  // bottom-center (lighting 100% of the border), then retracts from notch-center.
+  const output = [];
+  for (const sign of [-1, 1]) {
+    const x = d => cx + sign * d;
+    const edge = cx - pad, a = edge - r;
+    const path = [];
+    if (notch) {
+      const nx = Math.min(nh + pad, Math.max(16, edge - r - 8));
+      const nBot = ny + pad;
+      const fTop = Math.min(6, Math.max(2, (edge - r - nx) * 0.45));
+      const rBot = Math.min(17, Math.max(4, (nBot - pad - fTop) * 0.88));
+      path.push([cx, nBot], [x(nx - rBot), nBot],
+        [x(nx - rBot * (1 - k)), nBot, x(nx), nBot - rBot * (1 - k), x(nx), nBot - rBot],
+        [x(nx), pad + fTop],
+        [x(nx), pad + fTop * (1 - k), x(nx + fTop * (1 - k)), pad, x(nx + fTop), pad]);
+    } else {
+      path.push([cx, pad]);
+    }
+    path.push([x(a), pad],
+      [x(edge - r * (1 - k)), pad, x(edge), pad + r * (1 - k), x(edge), pad + r],
+      [x(edge), h - pad - r],
+      [x(edge), h - pad - r * (1 - k), x(edge - r * (1 - k)), h - pad, x(a), h - pad],
+      [cx, h - pad]);
+    output.push({
+      path,
+      times: [0, 0.03, 0.48, 0.52, 0.97, 1],
+      opacity: [0, 1, 1, 1, 1, 0],
+      start: [0, 0, 0, 0.02, 0.96, 1],
+      end: [0, 0.05, 1, 1, 1, 1],
+      width: weight, strength: 1
+    });
   }
   return output;
 }
 
 // Shapes use local coordinates around their own animation pivot.
 // The browser preview and native layers consume the same keyframes.
-function cameraArt(w, format, style, weight) {
-  const cx = w/2, island = format === "Island", flat = format === "Flat";
-  const base = flat ? 0 : island ? 48 : 33;
-  const span = Math.min(w*.245, island ? 63 : 80);
+function cameraArt(w, format, style, weight, wide) {
+  const cx = w / 2, k = BEZIER_K;
+  const { island, flat, nh, ny } = notchMetrics(w, format, wide);
+  const base = ny;
+  const span = nh;
   const items = [];
-  function add(x,y,delay,alpha,shade,tracks,shape) {
-    const times = [0,delay,delay+.12,delay+.28,delay+.49,delay+.66,1];
-    tracks.opacity = [0,0,.72,1,.83,0,0].map(v=>v*alpha);
-    items.push({x,y,times,tracks,shade,...shape});
-  }
+
   if (style === "Bloom") {
-    // Two staggered clusters. The larger, dimmer discs travel behind
-    // the brighter ones. Each returns beneath the camera before fading.
+    // Signature OG Bloom wave: mirror-symmetric translucent bokeh discs emerge
+    // as a unified center cluster underneath the notch, billow outward along
+    // the notch underside in varied overlapping sizes, curl UP around both
+    // notch corners into the status-bar ears, and float up past the top bezel
+    // as they dissipate.
+    // Sorted back-to-front by shade so soft halo discs layer behind bright heroes.
+    // [radius, drop, earOut, earYOff, delay, dur, alpha, shade]
     const seeds = [
-      // lateral position, radius, drop, drift, delay, tint level
-      [.89,20,23, 9,.03,0],[.55,19,31,-5,.07,0],[.24,15,19,-7,.17,1],
-      [.73,17,26, 5,.12,1],[.99,12,15, 8,.13,2],[.41,16,21, 8,.21,2],
-      [.65,14,35,-6,.22,1],[.82,12,20,-8,.28,3],[.12,12,14,-6,.26,2],
-      [.51,10,29, 5,.31,3]
+      // Soft translucent outer halo & trailing wisps (shade 0)
+      [21, 16, 22,  6, 0.00, 0.61, 0.16, 0],
+      [23, 22, 26,  9, 0.10, 0.62, 0.20, 0],
+      [20, 18, 19,  5, 0.21, 0.62, 0.18, 0],
+      [21, 15, 22,  4, 0.33, 0.63, 0.16, 0],
+      // Billowy mid-body overlapping circles with scalloped vertical variety (shade 1)
+      [17, 10, 14,  2, 0.03, 0.61, 0.36, 1],
+      [20, 19, 20,  5, 0.14, 0.62, 0.42, 1],
+      [16,  9, 13,  1, 0.24, 0.62, 0.38, 1],
+      [19, 16, 18,  3, 0.35, 0.62, 0.40, 1],
+      // Vivid bright front hero discs (shades 2 & 3)
+      [15,  7, 10,  0, 0.06, 0.60, 0.54, 2],
+      [19, 16, 16,  2, 0.18, 0.61, 0.66, 2],
+      [18, 12, 13,  0, 0.28, 0.62, 0.72, 3],
+      [20, 13, 16, -1, 0.38, 0.60, 0.78, 3]
     ];
-    for (const sign of [-1,1]) {
-      seeds.forEach(([u,r,dy,dx,t,s],i)=>{
-        const delay=t+(sign===1 ? .016 : 0);
-        add(cx+sign*u*span,base-9,delay,[.38,.56,.62,.51][s],s,{
-          "transform.scale":[.06,.06,.81,1,.86,.12,.06],
-          "position.y":[0,0,.63,1,.71,0,0].map(v=>base-9+v*(dy+sign*(i%3))),
-          "position.x":[0,0,.46,1,1.34,1.55,1.55].map(v=>cx+sign*(u*span+dx*v))
-        },{r});
-      });
+    const wp = [0, 0.12, 0.26, 0.42, 0.57, 0.70, 0.82, 0.91, 1];
+    const scCurve = [0.34, 0.84, 0.98, 1.04, 1.02, 0.98, 0.94, 0.88, 0.78];
+    const opCurve = [0, 0.76, 1.00, 1.00, 1.00, 0.96, 0.74, 0.30, 0];
+
+    for (const [r, drop, earOut, earYOff, delay, dur, alpha, shade] of seeds) {
+      const earScale = Math.min(1, Math.max(0.55, (w / 2 - nh - 18) / 56));
+      const eo = earOut * earScale;
+      const dxs = island
+        ? [0, 0.04 * nh, 0.30 * nh, 0.72 * nh, nh + 10 + eo * 0.48, nh + 19 + eo * 0.82, nh + 23 + eo * 0.98, nh + 26 + eo * 1.08, nh + 28 + eo * 1.15]
+        : [0, 0.03 * nh, 0.28 * nh, 0.68 * nh, nh + 8 + eo * 0.48, nh + 18 + eo * 0.82, nh + 22 + eo * 0.98, nh + 25 + eo * 1.08, nh + 27 + eo * 1.16];
+      const ys = flat
+        ? [-r * 0.6, drop * 0.72, drop * 1.05, drop * 0.90, drop * 0.38, 6 + earYOff * 0.4, -2, -r * 0.58, -r - 6]
+        : island
+          ? [35, 48 + drop * 0.62, 48 + drop * 0.90, 46 + drop * 0.66, 32 + drop * 0.16, 15 + earYOff * 0.45, 1 + earYOff * 0.25, -r * 0.58, -r - 6]
+          : [ny - 8, ny + drop * 0.74, ny + drop * 1.00, ny + drop * 0.92, ny + drop * 0.30 - 3, ny * 0.38 + earYOff, 1 + earYOff * 0.30, -r * 0.58, -r - 6];
+
+      for (const sign of [-1, 1]) {
+        const xs = dxs.map(d => cx + sign * d);
+        const times = [], px = [], py = [], sc = [], op = [];
+        if (delay > 0) {
+          times.push(0); px.push(xs[0]); py.push(ys[0]); sc.push(scCurve[0]); op.push(0);
+        }
+        for (let i = 0; i < wp.length; i++) {
+          times.push(delay + dur * wp[i]);
+          px.push(xs[i]); py.push(ys[i]); sc.push(scCurve[i]); op.push(opCurve[i] * alpha);
+        }
+        if (times[times.length - 1] < 1) {
+          times.push(1); px.push(xs[xs.length - 1]); py.push(ys[ys.length - 1]);
+          sc.push(scCurve[scCurve.length - 1]); op.push(0);
+        }
+        items.push({
+          x: xs[0], y: ys[0], times, shade, r,
+          tracks: {
+            "position.x": px, "position.y": py,
+            "transform.scale": sc, opacity: op
+          }
+        });
+      }
     }
-  } else if (style === "Blossom") {
+    return items;
+  }
+
+  function add(x, y, delay, alpha, shade, tracks, shape) {
+    const times = [0, delay, delay + .12, delay + .28, delay + .49, delay + .66, 1];
+    tracks.opacity = [0, 0, .72, 1, .83, 0, 0].map(v => v * alpha);
+    items.push({ x, y, times, tracks, shade, ...shape });
+  }
+
+  if (style === "Blossom") {
     // Three alternating fans of pointed petals. Each fan unfurls from
     // a single pivot and the fine outlines draw themselves on.
-    for (let row=0; row<3; row++) {
-      const path=[], n=9-row*2, length=78-row*17;
-      for(let i=0;i<n;i++){
-        const angle=(i-(n-1)/2)*.35;
-        const point=(x,y)=>[x*Math.cos(angle)+y*Math.sin(angle),y*Math.cos(angle)-x*Math.sin(angle)];
-        const tip=length*(1-.13*Math.abs(Math.sin(angle)));
-        if(!i) path.push([0,0]);
-        path.push([...point(-12,tip*.35),...point(-14,tip*.67),...point(0,tip)],
-                  [...point(14,tip*.67),...point(12,tip*.35),0,0]);
+    for (let row = 0; row < 3; row++) {
+      const path = [], n = 9 - row * 2, length = 78 - row * 17;
+      for (let i = 0; i < n; i++) {
+        const angle = (i - (n - 1) / 2) * .35;
+        const point = (x, y) => [x * Math.cos(angle) + y * Math.sin(angle), y * Math.cos(angle) - x * Math.sin(angle)];
+        const tip = length * (1 - .13 * Math.abs(Math.sin(angle)));
+        if (!i) path.push([0, 0]);
+        path.push([...point(-12, tip * .35), ...point(-14, tip * .67), ...point(0, tip)],
+                  [...point(14, tip * .67), ...point(12, tip * .35), 0, 0]);
       }
-      add(cx,base-3,.02+row*.091,.87,1+row,{
-        "transform.scale":[.02,.02,.56,1.05,1,.45,.02],
-        "transform.rotation.z":[-.26,-.26,-.13,0,.055,.18,.18].map(v=>row===1?-v:v),
-        strokeEnd:[0,0,.48,1,1,1,1]
-      },{path,width:weight*.55,fill:.045+row*.026});
+      add(cx, base - 3, .02 + row * .091, .87, 1 + row, {
+        "transform.scale": [.02, .02, .56, 1.05, 1, .45, .02],
+        "transform.rotation.z": [-.26, -.26, -.13, 0, .055, .18, .18].map(v => row === 1 ? -v : v),
+        strokeEnd: [0, 0, .48, 1, 1, 1, 1]
+      }, { path, width: weight * .55, fill: .045 + row * .026 });
     }
-    for(let i=0;i<9;i++){
-      const angle=(i-4)*.325;
-      const distance=82+9*(i%2), x=cx+Math.sin(angle)*distance, y=base+Math.cos(angle)*distance;
-      add(x,y,.2+.026*(i%5),.94,3,{
-        "transform.scale":[0,0,1,.54,.82,0,0],
-        "position.y":[-18,-18,-9,0,4,10,10].map(d=>d+y)
-      },{r:i%2?1.4:2.1});
+    for (let i = 0; i < 9; i++) {
+      const angle = (i - 4) * .325;
+      const distance = 82 + 9 * (i % 2), x = cx + Math.sin(angle) * distance, y = base + Math.cos(angle) * distance;
+      add(x, y, .2 + .026 * (i % 5), .94, 3, {
+        "transform.scale": [0, 0, 1, .54, .82, 0, 0],
+        "position.y": [-18, -18, -9, 0, 4, 10, 10].map(d => d + y)
+      }, { r: i % 2 ? 1.4 : 2.1 });
     }
   } else if (style === "Halo") {
-    for(const sign of [-1,1]) {
-      const side=w/2-4;
+    const pad = 4, side = w / 2 - pad, cr = 43;
+    const nx = Math.min(span + pad, side - cr - 8), nBot = base + pad;
+    const fTop = Math.min(6, Math.max(2, (side - cr - nx) * 0.45));
+    const rBot = Math.min(17, Math.max(4, (nBot - pad - fTop) * 0.88));
+    for (const sign of [-1, 1]) {
       const path = island
-        ? [[0,base+3],[sign*(span-18),base+3],[sign*(span+10),base+3,sign*(span+10),9,sign*(span-18),9],[0,9]]
-        : [[0,base+3],[sign*(span-18),base+3],
-          [sign*(span+5),base+3,sign*(span-5),4,sign*(span+14),4],
-          [sign*(side-43),4],[sign*(side-18),4,sign*side,22,sign*side,47],[sign*side,92]];
-      for(let n=0;n<2;n++) add(cx,0,.015+n*.19,n?.55:1,n?1:3,{
-        strokeStart:[0,0,0,.18,.63,1,1],strokeEnd:[0,0,.34,.8,1,1,1]
-      },{path,width:weight*(n?3.3:1.5),fill:0});
+        ? [[0, base + 2], [sign * (span - 18), base + 2],
+           [sign * (span + 10), base + 2, sign * (span + 10), 10, sign * (span - 18), 10], [0, 10]]
+        : flat
+          ? [[0, pad], [sign * (side - cr), pad],
+             [sign * (side - cr * (1 - k)), pad, sign * side, pad + cr * (1 - k), sign * side, pad + cr], [sign * side, 92]]
+          : [[0, nBot], [sign * (nx - rBot), nBot],
+             [sign * (nx - rBot * (1 - k)), nBot, sign * nx, nBot - rBot * (1 - k), sign * nx, nBot - rBot],
+             [sign * nx, pad + fTop],
+             [sign * nx, pad + fTop * (1 - k), sign * (nx + fTop * (1 - k)), pad, sign * (nx + fTop), pad],
+             [sign * (side - cr), pad],
+             [sign * (side - cr * (1 - k)), pad, sign * side, pad + cr * (1 - k), sign * side, pad + cr],
+             [sign * side, 92]];
+      for (let n = 0; n < 2; n++) add(cx, 0, .015 + n * .19, n ? .55 : 1, n ? 1 : 3, {
+        strokeStart: [0, 0, 0, .18, .63, 1, 1], strokeEnd: [0, 0, .34, .8, 1, 1, 1]
+      }, { path, width: weight * (n ? 3.0 : 1.4), fill: 0 });
     }
   }
   return items;
 }
 
-function pigment(code,level) {
-  const mix=[-.38,0,.29,.67][level];
-  return [code>>16,(code>>8)&255,code&255].map(c=>
-    (mix<0 ? c*(1+mix) : c+(255-c)*mix)/255);
+function pigment(code, level) {
+  const mix = [-.34, 0, .14, .30][level];
+  return [code >> 16, (code >> 8) & 255, code & 255].map(c =>
+    (mix < 0 ? c * (1 + mix) : c + (255 - c) * mix) / 255);
 }
 
 // Curated brand colors for apps with monochrome/multicolor icons or when
@@ -136,7 +301,7 @@ const APP_PALETTE = {
   "net.kortina.labs.Venmo": 0x3D95CE, "com.ubercab.UberClient": 0xE2E8F0,
   "doordash.DoorDashConsumer": 0xFF3008, "com.github.stormcrow": 0xC9D6FF,
   "com.burbn.barcelona": 0xE6ECFF, "com.openai.chat": 0x10A37F,
-  "com.anthropic.claude": 0xE07A5F
+  "com.anthropic.claude": 0xE07A5F, "com.airbnb.app": 0xFF5A5F
 };
 const TEST_APPS = [
   "com.apple.MobileSMS", "com.burbn.instagram", "com.apple.mobilemail",
@@ -381,8 +546,10 @@ function installBloom() {
     const w = rect[2], h = rect[3], screen = win.windowScene().screen();
     const radius = Number(read(screen,"_displayCornerRadius")) || (w < 500 ? 46 : 22);
     const inset = win.safeAreaInsets()[0];
+    const model = String((device && device.model) || "");
     const notch = h > w && w < 500 && ((inset >= 40 && inset < 55) ||
-      (!inset && /^iPhone1[1-4],/.test(device.model)));
+      (!inset && /^iPhone(10,[36]|1[1-4],|17,5)/.test(model)));
+    const wide = /^iPhone1[0-3],/.test(model);
     const seconds = limit("seconds",2.2,1,4), count = Math.round(limit("passes",1,1,3));
     const tone = pref("tone");
     let code;
@@ -399,6 +566,7 @@ function installBloom() {
     const tapDismiss = !!(blackout && ensureCurtainClass());
     const root = (tapDismiss ? CurtainCls : cls("UIView")).alloc().initWithFrame_(rect);
     root.setUserInteractionEnabled_(tapDismiss);
+    root.setClipsToBounds_(true);
     function animate(layer, property, times, values, repeats) {
       const motion = cls("CAKeyframeAnimation").animationWithKeyPath_(property);
       motion.setDuration_(repeats ? seconds : seconds * count);
@@ -420,11 +588,11 @@ function installBloom() {
       if (tapDismiss) curtain.addTarget_action_forControlEvents_(root,"bl_dismiss:",65);
       root.addSubview_(curtain);
     }
-    const style = pref("style") || "Bloom", weight = limit("weight",2,1,5);
+    const style = pref("style") || "Bloom", weight = limit("weight",2.5,1,5);
     let format = pref("camera");
     if (!["Notch","Island","Flat"].includes(format))
       format = w>=500 || w>h ? "Flat" : notch ? "Notch" : "Island";
-    const artwork = cameraArt(w,format,style,weight);
+    const artwork = cameraArt(w,format,style,weight,wide);
     if (artwork.length) {
       const palette = [0,1,2,3].map(level=>
         cls("UIColor").colorWithRed_green_blue_alpha_(...pigment(code,level),1));
@@ -463,8 +631,16 @@ function installBloom() {
         for (const key of Object.keys(art.tracks))
           animate(layer,key,art.times,art.tracks[key],true);
       }
+      if (format === "Island" && style === "Bloom") {
+        // Keep the Dynamic Island pill crisp black above emerging bubbles.
+        const pill = cls("CALayer").layer();
+        pill.setFrame_([w/2 - 62, 12, 124, 35]);
+        pill.setCornerRadius_(17.5);
+        pill.setBackgroundColor_(cls("UIColor").blackColor().CGColor());
+        root.layer().addSublayer_(pill);
+      }
     }
-    const paths = artwork.length ? [] : lightPaths(w,h,radius,notch,style,weight);
+    const paths = artwork.length ? [] : lightPaths(w,h,radius,format==="Notch",style,weight,wide);
     for (const p of paths) {
       const curve = cls("UIBezierPath").bezierPath();
       curve.moveToPoint_(p.path[0]);
@@ -481,8 +657,8 @@ function installBloom() {
       line.setLineCap_("round");
       line.setShadowColor_(tintCG);
       line.setShadowOffset_([0,0]);
-      line.setShadowRadius_(5);
-      line.setShadowOpacity_(.95);
+      line.setShadowRadius_(4.5);
+      line.setShadowOpacity_(.88);
       line.setOpacity_(0);
       root.layer().addSublayer_(line);
       animate(line,"opacity",p.times,p.opacity.map(v=>v*p.strength),true);
